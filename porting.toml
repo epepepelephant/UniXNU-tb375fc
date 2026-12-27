@@ -81,6 +81,7 @@ findings = [
   "The platform tree is embedded in uefi-tb375fc/ and is built from public pinned Mu-Silicium/Mu_Basecore checkouts by the firmware-bootimg job; nothing in the build path contains Lenovo or Apple proprietary files.",
   "Payload size_mib is 62 (Plan B-62m window behind BootShim + 8 MiB FD, 0x40800150..0x44601000) with ramdisk_max_bytes 65011712; the collected LK evidence about an outer vendor_boot FAT near 35 MiB applies only to the separate vendor_boot route, which this platform tree does not use. The macOS 27.3 kernel.macho is about 136 MiB, so the macOS payload needs the UEPL 192 MiB route (or compression) before CI kernel-seed-payload can succeed.",
   "The board uses use_contiguous_hint=0 to avoid the arm_vm_init hint assertion seen with the default on this board, and vmm-present/sleep-disabled to avoid Apple PMGR waits; these are ADT inputs rather than driver workarounds.",
+  "macos27.yml exposes a runner_userdata choice (macos-26 arm64 default; macos-15-intel fallback when GitHub hosted arm64 macOS capacity is unavailable) for the userdata job; the firmware-bootimg job runs on ubuntu-24.04 and the kernel-seed-payload job stays on macos-26."
 ]
 completion = [
   "The firmware volume builds with UniXNU, DarwinBoot, the payload volume driver, UniXNURamDiskDxe, DiskIoDxe and FAT support, and boots into the UniXNU menu.",
