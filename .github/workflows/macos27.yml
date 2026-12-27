@@ -368,13 +368,46 @@ jobs:
           test -f "$WORK_DIR/boot/boot.json"
           ls -l "$WORK_DIR/boot/boot.img" "$WORK_DIR/boot/boot.json"
 
-      - name: Seal outputs (kernel, payload, seed, boot.img)
+      - name: Finalize 64 MiB boot_a image (needs repository secret TB375FC_STOCK_VBMETA_B64)
+        id: finalize
+        if: steps.bootimg.outcome == 'success'
+        env:
+          STOCK_VBMETA_B64: ${{ secrets.TB375FC_STOCK_VBMETA_B64 }}
+        run: |
+          if [ -z "$STOCK_VBMETA_B64" ]; then
+            echo "::notice::secret TB375FC_STOCK_VBMETA_B64 is not set; artifact keeps only the raw boot.img (not directly flashable to boot_a). Run ci/finalize-boot-a.py locally with the vbmeta from your own stock firmware."
+            exit 0
+          fi
+          python3 - "$RUNNER_TEMP/stock-vbmeta.bin" <<'PY'
+          import base64, os, sys
+          raw = base64.b64decode(''.join(os.environ['STOCK_VBMETA_B64'].split()), validate=True)
+          if raw[:4] != b'AVB0' or len(raw) < 256:
+              raise SystemExit('TB375FC_STOCK_VBMETA_B64 does not decode to an AVB0 vbmeta blob')
+          with open(sys.argv[1], 'wb') as out:
+              out.write(raw)
+          print(f'decoded stock vbmeta blob: {len(raw)} bytes')
+          PY
+          python3 device/ci/finalize-boot-a.py \
+            --boot "$WORK_DIR/boot/boot.img" \
+            --vbmeta "$RUNNER_TEMP/stock-vbmeta.bin" \
+            --out "$WORK_DIR/boot/boot_a.img" \
+            --report "$WORK_DIR/boot/boot_a.json"
+          test -f "$WORK_DIR/boot/boot_a.img"
+          test -f "$WORK_DIR/boot/boot_a.json"
+          ls -l "$WORK_DIR/boot/boot.img" "$WORK_DIR/boot/boot_a.img" "$WORK_DIR/boot/boot_a.json"
+
+      - name: Seal outputs (kernel, payload, seed, boot.img, boot_a.img)
         id: seal
         if: steps.build.outcome == 'success'
         run: |
           extra=()
+          boot_a_meta=false
           if [ -f "$WORK_DIR/boot/boot.img" ] && [ -f "$WORK_DIR/boot/boot.json" ]; then
             extra+=(--file "boot/boot.img=$WORK_DIR/boot/boot.img" --file "boot/boot.json=$WORK_DIR/boot/boot.json")
+          fi
+          if [ -f "$WORK_DIR/boot/boot_a.img" ] && [ -f "$WORK_DIR/boot/boot_a.json" ]; then
+            extra+=(--file "boot/boot_a.img=$WORK_DIR/boot/boot_a.img" --file "boot/boot_a.json=$WORK_DIR/boot/boot_a.json")
+            boot_a_meta=true
           fi
           python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
             --out "$RUNNER_TEMP/sealed" \
@@ -386,7 +419,7 @@ jobs:
             --file "runtime/inputs.json=$WORK_DIR/runtime/inputs.json" \
             "${extra[@]}" \
             --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION" \
-            --meta "payload_transport=uepl-lzma-256m"
+            --meta "payload_transport=uepl-lzma-256m" --meta "boot_a_finalized=${boot_a_meta}"
 
       - name: Upload sealed outputs
         if: steps.seal.outcome == 'success'
@@ -477,15 +510,17 @@ jobs:
         env:
           RESULT: ${{ steps.build.outcome }}
           BOOTIMG: ${{ steps.bootimg.outcome }}
+          FINALIZE: ${{ steps.finalize.outcome }}
           SEAL: ${{ steps.seal.outcome }}
         run: |
           {
-            echo "## TB375FC macOS 27.3 kernel-seed-payload: ${RESULT:-not-started} (boot.img: ${BOOTIMG:-skipped})"
+            echo "## TB375FC macOS 27.3 kernel-seed-payload: ${RESULT:-not-started} (boot.img: ${BOOTIMG:-skipped}, finalize: ${FINALIZE:-skipped})"
             echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
             echo "UniXNU: $FRAMEWORK_REVISION; Xcode 26.6; standard macos-26 runner."
             echo "Encrypted artifact: tb375fc-macos27-kernel-payload-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
             echo "boot.img carries BootShim + 8 MiB FD + a UEPL-LZMA payload container (decoded at 0xC0000000, 256 MiB FAT)."
-            echo "No IPSW, SDK or plaintext kernel is published; the build cache is stored only encrypted."
+            echo "boot_a.img (64 MiB with stock vbmeta + AVBf footer) is included only when secret TB375FC_STOCK_VBMETA_B64 is set; otherwise finalize it locally with ci/finalize-boot-a.py before flashing boot_a."
+            echo "No IPSW, SDK, Lenovo firmware or plaintext kernel is published; the build cache is stored only encrypted."
             echo "Build only: not a hardware test."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -496,6 +531,7 @@ jobs:
             "$RUNNER_TEMP/public-logs" device/.cache/firmware "$RUNNER_TEMP/uefi-fd" 2>/dev/null || true
           rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/kcache" \
             "$RUNNER_TEMP/public-logs" device/.cache/firmware "$RUNNER_TEMP/uefi-fd" \
+            "$RUNNER_TEMP/stock-vbmeta.bin" \
             "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-* || true
 
   userdata:

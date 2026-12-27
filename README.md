@@ -47,7 +47,7 @@ Device repository for porting [UniXNU](https://github.com/UniXNU/UniXNU) to the
 | `patches/` | XNU patch series targeting this board |
 | `scripts/` | Device helpers (`build-tb375fc-*.py`, upstream `package.sh`) |
 | `uefi-tb375fc/` | Mu-Silicium platform overlay for TB375FC (license/notice included, no build output) |
-| `ci/` | CI helpers: framework pin, encrypted cache, CMS seal/unseal, public recipient certificate |
+| `ci/` | CI helpers: framework pin, encrypted cache, CMS seal/unseal, public recipient certificate, `make-bootimg-uepl.py`, `finalize-boot-a.py` (64 MiB boot_a with stock vbmeta/AVBf footer) |
 | `.github/workflows/` | `macos27.yml` (manual build) and `porting-record.yml` |
 | `proprietary-files.txt` | Firmware inputs expected on the operator host (never committed) |
 | `porting.toml` | Machine-checked porting record |
@@ -91,7 +91,11 @@ these jobs:
   encrypted artifact for `kernel-seed-payload`.
 - `kernel-seed-payload` (`macos-26`): builds `kernel.macho`, `payload.img` and
   `data.dbr` (`./unixnu build kernel payload --os macos-27 --init-data`), then
-  packs `boot.img` with `ci/make-bootimg-uepl.py` (UEPL-LZMA container).
+  packs `boot.img` with `ci/make-bootimg-uepl.py` (UEPL-LZMA container). When
+  the optional secret `TB375FC_STOCK_VBMETA_B64` is set it also runs
+  `ci/finalize-boot-a.py` to produce the flashable 64 MiB `boot_a.img` (raw
+  `boot.img` is kept for debugging); without the secret only the raw image is
+  produced and must be finalized on the operator host.
 - `userdata` (`macos-26` or the `runner_userdata` fallback): builds
   `userdata-root.img`, compresses it (`zstd --sparse`), splits it into 1536 MiB
   chunks and encrypts each chunk separately.
@@ -106,6 +110,7 @@ Required repository secrets:
 | `UNIXNU_UNIQUE_CHIP_ID` | 8 hex digit platform seed baked into the ADT/payload |
 | `UNIXNU_LAB_PASSWORD` | Local administrator password in the Data seed (the workflow fails if unset) |
 | `KERNEL_CACHE_KEY` | Optional; encrypts the Actions cache (XNU objects and Data seed) |
+| `TB375FC_STOCK_VBMETA_B64` | Optional; base64 of the stock vbmeta blob from the operator's own official 091 `boot.img` (Lenovo firmware; never committed). When set, CI emits 64 MiB `boot_a.img` |
 
 Every artifact containing build output is encrypted with OpenSSL CMS
 (AES-256-GCM, RSA-OAEP-SHA256) to `ci/recipient.pem`; ciphertexts and redacted
@@ -136,6 +141,37 @@ after unsealing the kernel job outputs, using the same overlayed UEFI checkout:
 ./unixnu bootimg --os macos-27 --uefi /path/to/uefi-tb375fc \
   --dtb <tree>/build/tb375fc/tb375fc.dtb --ramdisk <payload.img>
 ```
+
+### Flashing `boot_a`: finalize the 64 MiB partition image first
+
+The raw `boot.img` (Android boot v4, ~34–64 MiB) is **not** a `boot_a`
+partition image. TB375FC LK locates the boot vbmeta through the AVB footer in
+the last 64 bytes of the 64 MiB `boot_a` partition; without it LK halts with
+`Magic is incorrect` / `g_boot_info.hdr_loaded`. Stock vbmeta is Lenovo
+firmware and is not in this repository. On the operator host, take the vbmeta
+from your own official 16.0.20.091 firmware (`image/boot.img`, sha256
+`d791c0d8…`) and run:
+
+```sh
+# whole stock partition input (preferred; extracts vbmeta + footer from it)
+python3 ci/finalize-boot-a.py --boot boot.img \
+  --stock-partition /path/to/091/image/boot.img \
+  --out boot_a-tb375fc-macos27.img --report boot_a.json
+# or from a raw 1664-byte vbmeta blob extracted at footer vbmeta_offset 0xfbf000
+python3 ci/finalize-boot-a.py --boot boot.img --vbmeta stock-vbmeta.bin \
+  --out boot_a-tb375fc-macos27.img --report boot_a.json
+```
+
+The output is 67,108,864 bytes: the boot image, the stock vbmeta blob
+byte-for-byte at the next 4 KiB boundary after it, zero fill, and an `AVBf`
+footer v1.0 at `0x3ffffc0` pointing at the relocated vbmeta. Its self-signature
+stays valid; the image hash in the stock descriptor no longer matches, which an
+unlocked (orange) bootloader accepts. This follows the method verified on this
+device family by otti83's `avbfooter.py`. The script validates the boot header,
+gzip kernel + appended DTB, vbmeta structure, output size and footer before
+writing; a report JSON records all sizes and SHA-256 digests. For CI use, set
+the `TB375FC_STOCK_VBMETA_B64` secret to the base64 of the 1664-byte vbmeta
+blob (`base64 -w0 stock-vbmeta.bin`); never commit the blob itself.
 
 ## Safety
 
