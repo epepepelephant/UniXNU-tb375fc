@@ -138,7 +138,8 @@ def weak_import_defaults(sources):
     for _, text in source_items:
         for line in text.splitlines():
             stripped = line.strip()
-            if stripped.startswith('#include') and stripped not in seen_includes:
+            if (stripped.startswith('#include') and stripped not in seen_includes
+                    and not re.search(r'[\w.-]*_embedded\.h[\"\>]', stripped)):
                 seen_includes.add(stripped)
                 includes.append(stripped)
 
