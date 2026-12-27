@@ -62,3 +62,33 @@ unsigned native_ufs_store_gpt_check(void)
 {
     return 0;
 }
+
+/*
+ * Weak-import hooks of UniXNU main's ArmCpu / GopFramebuffer / RamBlock / macOS patches.
+ * Apple ld allows an unresolved weak_import; cctools ld64-port on Linux rejects it, so
+ * provide zero defaults (strong definitions, so ld64 emits no chained-fixup imports) (the components that would call them are not linked yet).
+ * Values are the "provider absent" defaults: panel on, not sleeping, no store, no trace.
+ */
+typedef unsigned int tb_bool_t;
+void (*arm64_platform_sleep_hook)(tb_bool_t);
+tb_bool_t (*arm64_platform_idle_enter_hook)(const void *, tb_bool_t,
+    tb_bool_t (*)(void));
+void (*arm64_platform_idle_resume_hook)(const void *);
+volatile uint32_t native_legacy_panel_off;
+volatile uint32_t native_external_display_active;
+volatile uint32_t sheng_system_sleeping;
+int sheng_sched_has_active_gpu_render(void) { return 0; }
+void native_exit_trace(int pid, const char *name, int status)
+{
+    (void)pid; (void)name; (void)status;
+}
+int native_ufs_store_readv(const void *runs, uint32_t count)
+{
+    (void)runs; (void)count;
+    return 0;
+}
+int native_ufs_store_write_cached(uint64_t block, uint32_t count, const void *data)
+{
+    (void)block; (void)count; (void)data;
+    return 0;
+}

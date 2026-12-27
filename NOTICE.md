@@ -15,10 +15,11 @@ part of this publication.
 
 ## Upstream work
 
-- **UniXNU/UniXNU**, pinned by `ci/framework-revision`, provides the framework,
-  public OS profiles, source preparation, component builders and prelink flow.
-  Upstream copyright: Copyright (c) 2026, UniXNU contributors.
-  License: BSD-2-Clause-Patent.
+- **UniXNU/UniXNU** `main`, pinned by `ci/framework-revision` at
+  `e839161d2405ef2fcb4bea26ba72e6203aabc1bf`, provides the framework, the
+  `macos-27.3-26C5035r` and iPadOS public OS profiles, source preparation,
+  component builders and prelink flow. Upstream copyright: Copyright (c) 2026,
+  UniXNU contributors. License: BSD-2-Clause-Patent.
 - **UniXNU/UniXNU-sheng** supplies the 27.x bring-up patches
   (`zzzz-sheng-ipados27-bringup.patch`, CPU-idle, AMP and audio-addon patches),
   and the source-storage publication/late-class-registration design.
@@ -54,12 +55,22 @@ Retain the original copyright/license headers when applying them. Apple
 open-source licenses (including APSL where applicable) and any other
 per-component licenses continue to apply.
 
+## UEFI platform package
+
+`uefi-tb375fc/` is the TB375FC Mu-Silicium platform overlay from
+`sdljwk/tb375fc-unixnu-ci` (`macos27` @ `c5512c019aa7f03c955eb12af07cbfffbbaeb43a`),
+BSD-2-Clause-Patent with per-file SPDX headers (AOSP `mkbootimg.py` remains
+Apache-2.0). It is built on Mu-Silicium `964a886f` and Mu_Basecore `7e2a44a`,
+which are not vendored. See `uefi-tb375fc/NOTICE.md`.
+
 ## Proprietary material
 
-IPSW members, Apple's proprietary kexts, extracted kernelcaches, SDKs and
-assembled mixed kernels are not released as open-source source or plaintext
-artifacts. The public CI may transiently process the profile's inputs, subject
-to their terms, and only returns its mixed result encrypted for the operator.
+IPSW members, Apple's proprietary kexts, extracted kernelcaches, SDKs, Data
+seeds and assembled mixed kernels or payloads are not released as open-source
+source or plaintext artifacts. The public CI may transiently process the
+profile's inputs, subject to their terms, and only returns its results
+encrypted for the operator (OpenSSL CMS to `ci/recipient.pem`); Actions caches
+hold only ciphertext produced with `KERNEL_CACHE_KEY`.
 The recipient's private key is not part of this repository or any workflow.
 This project's source license grants no rights to Apple's proprietary software.
 

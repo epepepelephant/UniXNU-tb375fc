@@ -11,3 +11,8 @@ __pycache__/
 *.im4p
 *.img
 *.cms
+local.toml
+unixnu.local.toml
+*.log
+.DS_Store
+sealed/

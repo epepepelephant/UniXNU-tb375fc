@@ -1,0 +1,25 @@
+# 4 KiB variant selected by scripts/package.sh --page-size 4k (identical to tb375fc_macos_defconfig).
+# TB375FC macOS 27.3 (26C5035r) -- B track.
+# 4 KiB CPU pages (MT6897 16K hybrid not yet validated).
+# Source-storage / owner-root chain as UniXNU-sheng sheng_macos_defconfig and billyham07 bootstrap:
+# macOS-series owner-root symbols are referenced unconditionally, so the storage archive is required.
+CONFIG_XNU_BUILD_ARCHIVES=y
+CONFIG_XNU_ARM64_16K_PAGES=n
+CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+CONFIG_XNU_DT_PANIC_REGION=y
+CONFIG_XNU_ARMVIRT_PLATFORM=n
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
+CONFIG_XNU_SOURCE_STORAGE=y
+CONFIG_XNU_OWNER_ROOT_AUDIT=y
+CONFIG_XNU_OWNER_ROOT_TRUST=y
+CONFIG_XNU_SOURCE_STORAGE_TABLES="userdata"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/tb375fc-stubs/libTb375fcStubs.a -Wl,-force_load,{tree}/build/tb375fc-storage/libTb375fcStorage.a"
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+CONFIG_XNU_OWNER_BOOT_MANIFEST=y
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+# Rewritten by runtime.bind_seed() from the Data seed's APFS volume UUID (exactly one line).
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="00000000-0000-0000-0000-000000000000"

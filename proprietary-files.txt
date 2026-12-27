@@ -1,0 +1,27 @@
+# Required firmware inputs: relative path | source | SHA-256 | consumer
+# Lenovo TB375FC (MT6897 / MT8792), stock Android 16 ZUXOS 1.5.10.103
+# (TB375FC_CN_OPEN_USER_M21.814_A16_ZUI_17.5.10.103_ST_260525).
+#
+# Files are extracted from the device's /vendor/firmware into .cache/firmware
+# and never committed to this repository. Keep hashes and provenance only; do
+# not commit firmware, device-unique serials, MAC addresses or keys here.
+#
+# The 2026-12-27 read-only collection listed these files on the unit but could
+# not read them without root (permission denied), so only mali_csffw.bin has a
+# verified digest so far. The provisional entries carry "TBD" until a root
+# capture fills in the SHA-256 and byte count.
+
+# GPU (Mali-G615 MC5, CSF firmware)
+firmware/mali_csffw.bin | /vendor/firmware/mali_csffw.bin on stock TB375FC, Android 16 ZUXOS 1.5.10.103 (read-only collection 2026-12-27, 290816 bytes) | 4e41030636f730feef28e0dc00c98b9846beb5f98f0dc5836b616509f3d7d46c | gpu
+
+# Touch controller firmware (Novatek NT36532; one file per panel variant)
+# provisional: listed in /vendor/firmware, contents not readable without root
+firmware/novatek_ts_fw_tm.bin | /vendor/firmware/novatek_ts_fw_tm.bin (Tianma panel variant) on stock TB375FC; provisional, hash pending root capture | TBD_provisional | input
+firmware/novatek_ts_fw_boe.bin | /vendor/firmware/novatek_ts_fw_boe.bin (BOE panel variant) on stock TB375FC; provisional, hash pending root capture | TBD_provisional | input
+
+# Wi-Fi / Bluetooth (MediaTek ConnSys soc7_0 + MT6637)
+# provisional: listed in /vendor/firmware, contents not readable without root
+firmware/WIFI_RAM_CODE_soc7_0_1_1.bin | /vendor/firmware/WIFI_RAM_CODE_soc7_0_1_1.bin on stock TB375FC; provisional, hash pending root capture | TBD_provisional | network
+firmware/soc7_0_ram_wmmcu_1_1_hdr.bin | /vendor/firmware/soc7_0_ram_wmmcu_1_1_hdr.bin (Wi-Fi MCU) on stock TB375FC; provisional, hash pending root capture | TBD_provisional | network
+firmware/soc7_0_ram_mcu_1_1_hdr.bin | /vendor/firmware/soc7_0_ram_mcu_1_1_hdr.bin (Bluetooth MCU) on stock TB375FC; provisional, hash pending root capture | TBD_provisional | network
+firmware/soc7_0_ram_bt_1_1_hdr.bin | /vendor/firmware/soc7_0_ram_bt_1_1_hdr.bin (Bluetooth firmware) on stock TB375FC; provisional, hash pending root capture | TBD_provisional | network

@@ -1,0 +1,669 @@
+schema_version = 1
+
+[device]
+name = "tb375fc"
+soc = "MT6897"
+os_profile = "macos-27.3-26C5035r"
+summary = "Lenovo TB375FC (MT6897 / MT8792) UniXNU main device repository with the embedded MT6897 SoC profile, macOS 27.3 (26C5035r) kernel/payload configuration, read-only UFS root and TB375FC diagnostics; the iPadOS 27.0.1 bootstrap profile remains selectable."
+
+[[area]]
+id = "configuration"
+status = "implemented"
+components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
+paths = ["board.toml", "feeds.toml", "configs/**", "dts/**", "soc/mt6897/soc.toml", "unixnu.lock", "local.toml.example", "AGENTS.md"]
+inputs = [
+  "Device identity from the 2026-12-27 read-only stock collection: Lenovo TB375FC (product TB375FC, name TB375FC_PRC, board P98300DA2), Android 16 ZUXOS 1.5.10.103, MT6897/MT8792 (ro.board.platform mt6897, ro.boot.hardware mt8792), 8 GiB RAM (ro.boot.ddr_size 8589934592), 256 GiB UFS (ro.boot.flash_name Samsung_KLUEG4RHHF-F0G1_8GB_256GB), Wi-Fi-only tablet (ro.odm.lenovo.tablet wifi), locked green bootloader, slot _a.",
+  "Default OS profile macos-27.3-26C5035r (arm64e, xnu-12377.121.6) selected in board.toml; the iPadOS 27.0.1 profile remains available with --os ipados-27. Framework pinned by ci/framework-revision to e839161d2405ef2fcb4bea26ba72e6203aabc1bf.",
+  "Local SoC source mt6897 in feeds.toml (soc/mt6897), plus the selected component set ArmDTPlatform, ArmCpu, XnuPrelink, DarwinBoot, GopFramebuffer, VerifiedRoot and RamBlock.",
+]
+configuration = [
+  "board.toml schema_version = 2: [board] name tb375fc, soc MT6897, soc_source mt6897, os_profile macos-27.3-26C5035r, kit tb375fc; [arch] page_size 4096; [userdata] planned #85 macos partition LBA 28233728..62410743; [package] unixnu ../UniXNU and [package.defconfig] mapping both profiles; [components] include the seven bootstrap components; base [kernel] defconfig bootstrap_defconfig, archives list, config_fragments arch/soc/os and patch_series arch/soc/os/device; [device_tree] device:dts/tb375fc.dts with soc:dts includes.",
+  "board.toml [firmware] config tb375fc, dsc Platforms/Lenovo/tb375fcPkg/tb375fc.dsc, fd Build/tb375fcPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd; [payload] volume TB375FC, size_mib 192, loader firmware, kernel_args -v serial=3 debug=0x14e -enable_kprintf_spam use_contiguous_hint=0; [payload.adt] chip_id 0x375FC, unique_chip_id required, owned_memory_size 0x40000000, psci_method smc, packed_data_ramdisk and persistent_data true; [kernel.prelink] regression_policy empty for the bootstrap.",
+  "feeds.toml keeps the MT6897 shared layer inside this repository as a local soc source; unixnu.lock pins xnu ac9718fb1af618d5ce8678d0dc6e8a58f252216f and the other resolved feeds.",
+]
+procedure = [
+  "Read README.md, AGENTS.md and the UniXNU porting and device-repository guides before touching the checkout.",
+  "From the UniXNU checkout run ./unixnu defconfig tb375fc_macos_defconfig -D ../UniXNU-tb375fc --os macos-27, then ./unixnu fetch --os macos-27, ./unixnu status --json --os macos-27 -D ../UniXNU-tb375fc, ./unixnu tree --os macos-27 -D ../UniXNU-tb375fc and python3 scripts/porting-record.py check --device ../UniXNU-tb375fc.",
+  "Validate resolved ARM64, SoC, OS and device profiles, component revisions, overrides and patch order in status output; keep local overrides in ignored local.toml.",
+]
+findings = [
+  "This repository continues the billyham07/UniXNU-tb375fc format 2 baseline (BSD-2-Clause-Patent), embeds soc/mt6897, and now targets UniXNU main with the macos-27.3-26C5035r profile by default while keeping the iPadOS 27.0.1 bootstrap profile.",
+  "The upstream component catalog has no MediaTek SoC or Mali component; the bootstrap selection is therefore ARM generic platform components plus XnuPrelink, DarwinBoot, GopFramebuffer, VerifiedRoot and RamBlock, and each is assigned to a record area.",
+  "The 2026-12-27 read-only stock collection confirmed the device identity, MT6897/MT8792 hardware, 8 GiB/256 GiB SKU, slot _a, locked green bootloader and the by-name partition layout (sdc1..82, sdc80 userdata). Several /proc and /sys files were permission denied without root and remain pending measurements.",
+  "The fixed upstream templates are present as AGENTS.md, local.toml.example, porting.toml, scripts/package.sh (verbatim main template, sha256 7ff59d035f76c21bd63e91610ab0987ffe3c7cd87cd6a8f82494c0621fb4c9de), .github/workflows/porting-record.yml and proprietary-files.txt.",
+  "board.toml has no [package] unixnu or [package.defconfig] table yet, so the verbatim scripts/package.sh cannot run unixnu release until the owner adds those board.toml inputs; this is recorded as a limit and next action rather than editing the script.",
+]
+completion = [
+  "All source pins resolve; unixnu status shows the intended profiles, overrides and patch order; tree shows kits/tb375fc with the board package.",
+  "Every selected component and catalog dependency is covered by a porting.toml area and the record checker reports fourteen structured areas checked without error.",
+  "board.toml has no example marker and carries the inputs required by the recorded build paths.",
+]
+limits = [
+  "Configuration is implemented at source level; the Linux host kernel/package build and dry-run checks passed, but no device-verified evidence for the macOS 27.3 profile is committed yet.",
+  "The macOS 27.3 profile needs macOS/Xcode 26.6 for AEA decryption, Data seed generation, payload runtime and userdata; firmware/bootimg still need an external Mu-Silicium tb375fcPkg checkout.",
+  "The unit is on stock Android 16 ZUXOS 1.5.10.103 and has not been unlocked; no flashing or partition changes were performed.",
+]
+next_action = [
+  "Run the macos27.yml workflow on the public fork with UNIXNU_UNIQUE_CHIP_ID and UNIXNU_LAB_PASSWORD, unseal the artifacts and record the host result.",
+  "After unlock and root, repeat the read-only collection to fill the permission-denied fields and record the device evidence with command and revision.",
+]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "Format 2 board identity, selected components, kernel, device tree, firmware and payload inputs for TB375FC." },
+  { kind = "source", reference = "feeds.toml", result = "The MT6897 shared layer is a local soc source embedded in this repository." },
+  { kind = "source", reference = "unixnu.lock", result = "Resolved source pins including xnu ac9718fb1af618d5ce8678d0dc6e8a58f252216f and the edk2/AvailabilityVersions/IOHIDFamily/IOStorageFamily/corecrypto-2023/libdispatch/libplatform/libpthread commits." },
+  { kind = "source", reference = "https://github.com/billyham07/UniXNU-tb375fc", result = "Baseline format 2 TB375FC repository: MT6897 SoC profile, bootstrap defconfig, XNU 12377 patches and physical device handoff reports." },
+  { kind = "source", reference = "https://unixnu.com/porting/device-repository", result = "Device repository layout, format 2 board fields and completion requirements followed by this scaffold." },
+  { kind = "source", reference = "https://unixnu.com/porting/records", result = "Porting record schema, required areas and completion levels used in this file." },
+]
+
+[[area]]
+id = "firmware"
+status = "implemented"
+components = ["DarwinBoot", "GopFramebuffer"]
+paths = ["board.toml", "proprietary-files.txt", "scripts/**", ".github/workflows/**", "package/**", "uefi-tb375fc/**"]
+inputs = [
+  "Boot chain from the 2026-12-27 stock collection and community TB375FC evidence: stock LK has no fastboot boot, slot _a, boot_a 64 MiB, vendor_boot_a with FAT16 TB375FCESP carrying kernel and DarwinBoot, stock init_boot_a untouched, fastboot-noclear only, LK USB about 320 KiB/s with a 30 s idle timeout and an outer vendor_boot FAT limit near 35 MiB.",
+  "board.toml [firmware] names config tb375fc, DSC Platforms/Lenovo/tb375fcPkg/tb375fc.dsc, fd Build/tb375fcPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd, the Mu-Silicium packages list and DEVICE_MODEL TB375FC; embedded uefi-tb375fc/ is the platform overlay on Mu-Silicium 964a886f + Mu_Basecore 7e2a44a (8 MiB FD at 0x40000000, 336 B BootShim, 62 MiB Plan B payload window); [payload] loader firmware, volume TB375FC, size_mib 62; [bootimg.image] header v4, embed_ramdisk_in_kernel true, ramdisk_compression uefi-chunks, ramdisk_max_bytes 65011712; [payload.adt] psci_method smc, chip_id 0x375FC, unique_chip_id required, owned_memory_size 0x40000000.",
+  "Physical handoff facts from README.md: UEFI hands off to XNU on the physical TB375FC, the firmware volume publishes the framebuffer through GopFramebuffer, and DarwinBoot consumes the payload entry directory and ADT sidecar.",
+]
+configuration = [
+  "board.toml [firmware] config, dsc, fd, packages and defines; [payload] volume TB375FC, size_mib 62, loader firmware, title UniXNU, kernel_args -v serial=3 debug=0x14e -enable_kprintf_spam use_contiguous_hint=0; [payload.adt] chip_id 0x375FC, unique_chip_id required, owned_memory_size 0x40000000, psci_method smc, packed_data_ramdisk true, persistent_data true; [bootimg] dtb build/tb375fc/tb375fc.dtb produced by the preflight script scripts/build-tb375fc-dtb.py.",
+  "board.toml [adt.defaults.u32] vmm-present = 1 and sleep-disabled = 1; [adt.chosen.u32] kernel-ctrr-to-be-enabled = 0; [adt.product.string] model lenovo,tb375fc; [adt.buttons.strings] button-names hold, voldown, volup.",
+  "uefi-tb375fc/ embeds the sdljwk macos27 platform tree with LICENSE/NOTICE and SPDX headers (no Build/, no FD): Platforms/Lenovo/tb375fcPkg, Silicon/MediaTek/MT6897Pkg, Resources/{Configs,DTBs,Scripts}, BootShim/BootShim.S and patches/darwinboot-entry-poc.patch. The fixed .github/workflows/macos27.yml job firmware-bootimg clones pinned Mu-Silicium 964a886f + Mu_Basecore 7e2a44a, overlays uefi-tb375fc, builds SILICIUM_UEFI.fd and packs a Plan A boot.img; main DarwinBoot already has the Entry.S cache-clean fix so the old patch is not applied.",
+]
+procedure = [
+  "Build the UEFI firmware with ./unixnu build firmware --os macos-27 --uefi <Mu-Silicium checkout overlaid with uefi-tb375fc> --edk2 <Mu_Basecore 7e2a44a checkout>, then ./unixnu bootimg --uefi <same> --dtb build/tb375fc/tb375fc.dtb --ramdisk payload.img for Plan B; the firmware-bootimg CI job runs the firmware and Plan A steps.",
+  "Pack boot.img and inspect boot/boot.json (image_sha256, fd_sha256, dtb_sha256, shim_bytes, ramdisk bytes); verify payload, firmware volume and DTB paths before flashing.",
+  "On a device, flash only through the approved fastboot-noclear procedure with an explicit operator decision; capture serial or UFS diagnostic output for each bring-up checkpoint.",
+]
+findings = [
+  "README.md records that UEFI handed off to XNU on a physical TB375FC and that the firmware publishes the GOP framebuffer for the kernel console patches; this is the baseline that the current board.toml preserves.",
+  "The platform tree is embedded in uefi-tb375fc/ and is built from public pinned Mu-Silicium/Mu_Basecore checkouts by the firmware-bootimg job; nothing in the build path contains Lenovo or Apple proprietary files.",
+  "Payload size_mib is 62 (Plan B-62m window behind BootShim + 8 MiB FD, 0x40800150..0x44601000) with ramdisk_max_bytes 65011712; the collected LK evidence about an outer vendor_boot FAT near 35 MiB applies only to the separate vendor_boot route, which this platform tree does not use. The macOS 27.3 kernel.macho is about 136 MiB, so the macOS payload needs the UEPL 192 MiB route (or compression) before CI kernel-seed-payload can succeed.",
+  "The board uses use_contiguous_hint=0 to avoid the arm_vm_init hint assertion seen with the default on this board, and vmm-present/sleep-disabled to avoid Apple PMGR waits; these are ADT inputs rather than driver workarounds.",
+]
+completion = [
+  "The firmware volume builds with UniXNU, DarwinBoot, the payload volume driver, UniXNURamDiskDxe, DiskIoDxe and FAT support, and boots into the UniXNU menu.",
+  "The firmware publishes the GOP framebuffer and preserves the documented memory reservations and PSCI SMC handoff.",
+  "payload.img, kernel.macho and boot.img fit boot_a (64 MiB) and the LK vendor_boot FAT limit, with a kernel command line below 1000 bytes.",
+]
+limits = [
+  "No compiled FD or boot image is committed; the firmware-bootimg job builds them from source and returns them CMS-encrypted. UEFI memory map, display scan frame, keypad bit mapping and UnicornOEM menu behaviour still need hardware validation.",
+  "The Plan B-62m payload window (size_mib 62, ramdisk_max_bytes 65011712) cannot hold the 136 MiB macOS kernel.macho; switching to the UEPL 192 MiB window (size_mib 192, ramdisk_max_bytes 199229440) requires the matching BootShim and memory-map configuration.",
+  "The firmware-bootimg job clones Mu-Silicium/Mu_Basecore over the network on each run; the board.toml [firmware] packages list assumes Common/Mu and Common/Mu_OEM_Sample are initialized in the checkout.",
+]
+next_action = [
+  "Run the firmware-bootimg job (or the same local steps), confirm the FD size/hash and boot.json, and record the firmware revision in this area.",
+  "Decide the macOS payload delivery window (Plan B-62m vs UEPL 192 MiB) and validate boot_a 64 MiB, BootShim copy, watchdog reset and menu on the device before the first flash.",
+]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "Firmware config/DSC/FD/packages, payload size_mib 62, bootimg limits, ADT identity, button, PSCI and kernel argument inputs." },
+  { kind = "source", reference = "uefi-tb375fc/Platforms/Lenovo/tb375fcPkg/tb375fc.dsc", result = "TB375FC platform DSC with 8 MiB FD layout, DisplayFix, UniXNUDxe, Keypad and embedded DTB." },
+  { kind = "source", reference = "uefi-tb375fc/Resources/Configs/tb375fc.toml", result = "FD base 0x40000000/size 0x800000, gzip kernel and Android boot v4 4096-page image parameters." },
+  { kind = "source", reference = "README.md", result = "Documents repository layout, build steps, CI jobs, encrypted artifacts and safety constraints." },
+  { kind = "source", reference = "dts/tb375fc.dts", result = "Board memory node and model/compatible for the hardware DTB and ADT." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC boot chain facts: LK to boot_a UEFI, vendor_boot TB375FCESP FAT16, DarwinBoot to XNU and LK size/timeout limits." },
+  { kind = "source", reference = "https://unixnu.com/porting/uefi-firmware", result = "Required UniXNU firmware integration and payload driver/DSC/FDF guidance." },
+]
+
+[[area]]
+id = "cpu"
+status = "implemented"
+components = ["ArmCpu", "ArmDTPlatform"]
+paths = ["dts/**", "soc/mt6897/dts/**", "soc/mt6897/configs/**", "configs/**", "board.toml"]
+inputs = [
+  "SoC CPU topology from the device FDT and 2026-12-27 collection: 4x Cortex-A510 r1p1 (CPU part 0xd46, MPIDR 0x000-0x300) and 4x Cortex-A715 r1p0 (CPU part 0xd4d, MPIDR 0x400-0x700).",
+  "GICv3: GICD 0x0c400000 size 0x40000, GICR 0x0c440000 size 0x200000; architected timer 13 MHz with PPIs 13/14/11/10; PSCI 1.0 over SMC; cpufreq policies max 2.2/3.2/3.35 GHz observed in /sys/devices/system/cpu/cpufreq/policy0/4/7.",
+  "Collection interrupts show arch_timer as GICv3 27, arm-pmu per cluster, UFS 200/209-216, DSI 400/444, GPU 616-618, GPUEB mailbox 620, ADSP 767-774, SCP 745-750, SPMI 498 and PMIC keys 48/49/51/52; upstream ArmCpu provides the generic GICv3 and timer driver.",
+]
+configuration = [
+  "soc/mt6897/dts/mt6897.dtsi defines 8 CPU nodes with unixnu,cluster-type E/P, timebase-frequency 13000000, PSCI 1.0 smc, timer interrupts and gic-v3 reg ranges; dts/tb375fc.dts includes mt6897.dtsi and supplies memory.",
+  "soc/mt6897/configs/mt6897.config sets CONFIG_XNU_ARM_DT_PLATFORM=y, CONFIG_XNU_ARMCPU=y, CONFIG_XNU_NATIVE_ARCH_TIMER=y and CONFIG_XNU_NATIVE_PAN=y; configs/bootstrap_defconfig repeats the bootstrap selection and sets CONFIG_XNU_ARMVIRT_PLATFORM=n.",
+  "board.toml [payload.adt] psci_method smc; [adt.buttons] defines hold/voldown/volup button mapping; [payload] kernel args include serial=3 and debug=0x14e.",
+]
+procedure = [
+  "Read the device FDT and 2026-12-27 /proc/cpuinfo and interrupts collection, then update soc/mt6897/dts/mt6897.dtsi and mt6897.config.",
+  "Build the kernel with bootstrap_defconfig on the pinned Apple-clang macOS runner and check the entry checkpoint on each CPU in bring-up logs.",
+  "After unlock, capture /proc/interrupts and timer behavior on the device and record any CPU affinity or GIC differences.",
+]
+findings = [
+  "The device FDT and /proc/cpuinfo agree on the 4+4 big.LITTLE topology and GICv3 layout; the embedded SoC DTSI records the same values as the original 16.5 TB375FC route.",
+  "The generic ArmCpu component covers GICv3 and the architected timer and is usable on MT6897 without a MediaTek-specific interrupt controller; CPU frequency scaling and idle/thermal policy are not yet implemented.",
+  "The kernel command line and ADT set use_contiguous_hint=0 and vmm-present/sleep-disabled as platform workarounds; they are documented in board.toml comments and must be rechecked against each new kernel baseline.",
+]
+completion = [
+  "Every enabled CPU reaches its entry checkpoint and timer/IPI handling works on each enabled CPU.",
+  "GIC distributor, redistributor and timer interrupts match the values in mt6897.dtsi; secondary CPU bring-up through PSCI SMC succeeds.",
+  "No unresolved boot-time platform expert or PMGR/Image4 gate remains on the intended OS profile.",
+]
+limits = [
+  "CPU frequency scaling, CPU idle policy for all states, thermal throttling and performance domains are not implemented in this repository.",
+  "The arm64e 27 profile requires real Apple clang; no Linux LLVM fallback is accepted for the kernel build.",
+]
+next_action = [
+  "After the next device boot, capture per-CPU entry checkpoints and timer/IPI counters and record them with the kernel source revision.",
+  "If CPU idle or frequency scaling is needed for desktop use, add a board service and cover it in this area and the power area.",
+]
+evidence = [
+  { kind = "source", reference = "soc/mt6897/dts/mt6897.dtsi", result = "CPU topology, PSCI SMC, 13 MHz timer, PPIs and GICv3 addresses for MT6897." },
+  { kind = "source", reference = "soc/mt6897/configs/mt6897.config", result = "Shared MT6897 kernel config for ArmDTPlatform, ArmCpu, architected timer and PAN." },
+  { kind = "source", reference = "configs/bootstrap_defconfig", result = "Bootstrap kernel configuration selects the ARM DT platform and ArmCpu and disables ARMv8 virt platform." },
+  { kind = "source", reference = "board.toml", result = "PSCI SMC method, platform ADT defaults and boot arguments used by CPU bring-up." },
+  { kind = "source", reference = "https://github.com/billyham07/UniXNU-tb375fc", result = "Community-verified MT6897 CPU/GIC/timer facts and 27.0.1 bootstrap route." },
+]
+
+[[area]]
+id = "memory"
+status = "implemented"
+components = ["ArmDTPlatform"]
+paths = ["dts/**", "soc/mt6897/dts/**", "board.toml", "configs/**"]
+inputs = [
+  "DRAM from the 2026-12-27 collection: ro.boot.ddr_size 8589934592 (8 GiB), /proc/meminfo MemTotal 7870580 kB, Samsung_KLUEG4RHHF-F0G1_8GB_256GB package, 4 KiB CPU pages.",
+  "Board DTS memory node reg <0x1 0x30000000 0x1 0x0bc00000> (0x130000000-0x23bc00000), the contiguous System RAM run owned by the UEFI memory map as documented in dts/tb375fc.dts; board.toml [payload.adt] owned_memory_size 0x40000000.",
+  "Low DRAM window 0x40000000-0x47c80000 and initrd window 0x66f00000-0x68b246ed from community TB375FC hardware evidence; no SMMU or IOMMU component is selected in the current bootstrap.",
+]
+configuration = [
+  "dts/tb375fc.dts provides the single device_type memory node required by the ADT generator and includes soc/mt6897/dts/mt6897.dtsi.",
+  "board.toml [payload.adt] owned_memory_size 0x40000000; [payload.adt] packed_data_ramdisk true and persistent_data true; [payload] kernel_args includes use_contiguous_hint=0.",
+  "configs/bootstrap_defconfig enables the ARM DT platform and ArmCpu with 4 KiB pages; no board DMA/SMMU driver is enabled yet.",
+]
+procedure = [
+  "Record memory ranges from the device FDT and UEFI memory map, then encode the single contiguous ADT memory range in dts/tb375fc.dts.",
+  "Build the kernel/payload on the pinned framework and inspect the generated ADT memory-map placeholders in the payload report.",
+  "After root capture, read /proc/iomem and reserved-memory nodes and compare them with the DTS and payload reservations.",
+]
+findings = [
+  "The DTS memory node intentionally describes only the contiguous range owned by the UEFI memory map; the ADT generator takes one contiguous range and the board's reserved holes must be handled by the payload/DTB policy rather than this node.",
+  "The 2026-12-27 collection could not read /proc/iomem, /proc/device-tree/model and /proc/device-tree/chosen/bootargs due to permission denial; the 8 GiB size and meminfo remain the confirmed inputs.",
+  "No SMMU/IOMMU ownership or peripheral DMA policy is implemented yet; GPU, Wi-Fi and display bring-up will need DMA windows and cache policy recorded here.",
+]
+completion = [
+  "All handoff regions are accounted for and each enabled DMA engine accesses its allocated range with the documented cache policy.",
+  "The ADT memory map and payload reservations match the board's verified ranges and boot without a prelink or runtime memory panic.",
+  "Reserved-memory nodes required by display, GPU, UFS and wireless are documented and tested.",
+]
+limits = [
+  "Reserved-memory holes, SMMU ownership and per-peripheral DMA ranges are not yet encoded.",
+  "The current memory node covers only the contiguous UEFI-owned run; the full 8 GiB map and initrd placement still need root capture confirmation.",
+]
+next_action = [
+  "Capture /proc/iomem, /proc/device-tree memory and reserved-memory nodes after root and reconcile them with dts/tb375fc.dts and the ADT owned_memory_size.",
+  "Add SMMU/DMA windows for UFS, display, GPU and wireless as those drivers are ported.",
+]
+evidence = [
+  { kind = "source", reference = "dts/tb375fc.dts", result = "Board memory node 0x130000000 size 0x10bc00000 and model/compatible for TB375FC." },
+  { kind = "source", reference = "board.toml", result = "ADT owned_memory_size 0x40000000, packed Data RAM disk and use_contiguous_hint=0." },
+  { kind = "source", reference = "soc/mt6897/dts/mt6897.dtsi", result = "SoC DTSI includes the CPU, timer and interrupt-controller requirements for the ADT." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC memory facts: 8 GiB DRAM, low window, initrd range and UFS/display/GPU reservations." },
+]
+
+[[area]]
+id = "storage"
+status = "implemented"
+components = ["VerifiedRoot", "RamBlock"]
+paths = ["package/Tb375fcUfs.cpp", "package/SourceRoot*", "package/VerifiedBlockPolicy.h", "package/Tb375fcDiag.*", "package/root-key/**", "scripts/build-tb375fc-storage.py", "patches/xnu-12377/source-storage-runtime.patch", "patches/xnu-12377/tb375fc-root-binding.patch", "patches/xnu-12377/tb375fc-msgbuf-tap.patch", "patches/xnu-12377/tb375fc-user-trace.patch", "configs/bootstrap_defconfig", "board.toml", "dts/**"]
+inputs = [
+  "UFS 4.0 256 GiB HS-G5x2, UFSHCI 0x112b0000 and PHY 0x112a0000 (device DT ufshci@112b0000/ufsphy@112a0000, platform devices 112b0000.ufshci/112a0000.ufsphy), LUN2 user area with 4 KiB blocks.",
+  "Partition layout from the 2026-12-27 read-only collection: UFS LUN2 GPT 82 entries sdc1..82, sdc79 super, sdc80 userdata, sdc81 mrdump, sdc82 flashinfo, boot_a sdc36, vendor_boot_a sdc37, init_boot_a sdc38; /data reports 227 GiB total (F2FS, inlinecrypt); interrupts show ufshcd GICv3 200 and 209-216.",
+  "Selected components VerifiedRoot (authenticated block reads) and RamBlock (RAM-backed sparse seed storage), owner public key package/root-key/owner-public.pem, pinned IOStorageFamily 7edb88fbae296fb7c8ce2f64e115e116e566d51c.",
+]
+configuration = [
+  "configs/bootstrap_defconfig enables CONFIG_XNU_SOURCE_STORAGE=y, CONFIG_XNU_OWNER_ROOT_AUDIT=y, CONFIG_XNU_OWNER_ROOT_TRUST=y, CONFIG_XNU_OWNER_CACHE_MOUNT=y, CONFIG_XNU_OWNER_CACHE_STARTUP=y, CONFIG_XNU_OWNER_UNION_SYSTEMOS=y, CONFIG_XNU_NATIVE_RAM_BLOCK=y, CONFIG_XNU_OWNER_BOOT_MANIFEST=y, CONFIG_XNU_OWNER_DATA_MOUNT=y and CONFIG_XNU_OWNER_DATA_VOLUME_UUID 405CF527-95E8-46AA-9533-0E8082358682.",
+  "board.toml [payload.adt] packed_data_ramdisk true, persistent_data true, unique_chip_id required; README documents tbroot=1 requiring a complete RootPolicies handoff authenticated with the compiled owner public key and root-match volume UUID.",
+  "Patches source-storage-runtime.patch, tb375fc-root-binding.patch, tb375fc-msgbuf-tap.patch and tb375fc-user-trace.patch are applied in patches/xnu-12377/series; scripts/build-tb375fc-storage.py compiles Tb375fcUfs.cpp, RamBlock/NativeRamBlock.cpp, VerifiedRoot, SourceRootPolicies/Binding and the owner anchor.",
+]
+procedure = [
+  "Build libTb375fcStorage.a with scripts/build-tb375fc-storage.py in the assembled tree; build the owner root policy bundle with kits/VerifiedRoot/tools/manifest.py as documented in README.md and keep the private key and policy off GitHub.",
+  "Boot the DEVELOPMENT kernel with tbroot=1 and a boot-arg volume UUID window, verify the read-only UFS window and root publication, and capture the console/msgbuf tails through the TBKL slots.",
+  "For persistence and dual-system work, plan the userdata/GPT layout outside this repository and verify stock Android remains bootable before and after any partition change.",
+]
+findings = [
+  "Tb375fcUfs is a read-only LUN2 window that shares the single UFS controller owner/lock and DMA buffer with the TB375FC diagnostic recorder; it exposes no storage writes, while the recorder writes only two reserved TBKL slots in mrdump.",
+  "README.md records physical-device results: UEFI to XNU, mounting a genuine 24A446 RestoreRamDisk APFS volume read-only through the verified root adapter, and positive/negative owner-root authentication tests (accepted valid root; rejected wrong UUID, corrupted block and damaged RSA signature).",
+  "The device tests used an isolated 232 MiB recovery fixture, not a production OS/SystemOS layout; persistent Data is still RAM-backed and no production userdata resize/APFS partition has been created.",
+  "package/Tb375fcDiag.md notes the older diagnostic integration reached root-device selection on hardware, but the newer shared READ(10) path and IOKit publication require separate validation.",
+]
+completion = [
+  "Host: UFSHCI register, clock, PHY and link facts match the board inventory; register/clock/link and SMMU facts are recorded.",
+  "Reads: SCSI capacity, GPT and known blocks are correct; OS/SystemOS windows stay within userdata and every 4 KiB read is verified before return.",
+  "Root: the configured volume mounts and launchd starts; persistence: writes survive reboot within the allocated Data region.",
+]
+limits = [
+  "Only the read-only RestoreRamDisk fixture has been exercised on the device; the production OS/SystemOS windows and persistent Data across reboot are not implemented.",
+  "No userdata shrink or APFS partition creation is implemented in this repository; the upstream dual-system-partition recipe needs TWRP-compatible recovery and rewrites the GPT.",
+  "The UFS adapter and diagnostics recorder are DEVELOPMENT-only bootstrap code; the read-only window bounds and owner policy are one-device fixtures, not a generic MT6897 layout.",
+]
+next_action = [
+  "Read /proc/partitions, userdata LBA boundaries and F2FS parameters after root to confirm the GPT and plan the partition layout.",
+  "Implement and verify OS/SystemOS windows within the chosen userdata range, then test persistent Data writes across reboot with a production-sized seed.",
+  "Record the first device-verified storage evidence with command, source revision and accessible log once launchd starts.",
+]
+evidence = [
+  { kind = "source", reference = "README.md", result = "Documents physical TB375FC read-only UFS root, 24A446 RestoreRamDisk APFS mount, owner-root positive/negative tests and the isolated 232 MiB recovery fixture." },
+  { kind = "source", reference = "package/Tb375fcDiag.md", result = "Recorder ownership, reserved TBKL mrdump slots, read-only root adapter and validation caveats." },
+  { kind = "source", reference = "package/Tb375fcUfs.cpp", result = "Read-only LUN2 IOBlockStorageDevice adapter sharing the controller with the diagnostic recorder." },
+  { kind = "source", reference = "configs/bootstrap_defconfig", result = "Owner root, SourceStorage, union SystemOS, RamBlock and Data mount configuration." },
+  { kind = "source", reference = "https://unixnu.com/porting/ufs", result = "UFS host, PHY, link, SMMU and LUN guidance followed for this area." },
+]
+
+[[area]]
+id = "display"
+status = "planned"
+components = ["GopFramebuffer"]
+paths = ["dts/**", "board.toml", "configs/**", "patches/xnu-12377/uke-video-console*", "package/**", "scripts/*display*"]
+inputs = [
+  "Panel from the 2026-12-27 collection: /sys/class/drm exposes card0-DSI-1; dumpsys display reports 1840x2944 native (2944x1840 logical), 273.295/273.294 dpi, density 340, modes 144/120/60/30 Hz, HDR types 1-4, 500 nit max, installOrientation 3/ROTATION_270; /sys/class/graphics is absent and fb0 files are not available.",
+  "Device DT nodes: dsi@1400d000 with panel1/2/3 children, dsi@1420d000 with mediatek,dual-dsi-slave, dispsys-config@14000000, disp_pwm0 0x1100e000, pinctrl lcm-dsi-te/lcm-led-en/lcm-rst; backlight ICs at I2C13 0x11cc3000 and I2C3 0x11f00000 address 0x36 per TB375FC hardware evidence.",
+  "Panel variants: Tianma with Novatek NT36532 and a BOE variant (DT panel nodes and both novatek firmware names present); the exact panel/LCM string was not readable without root.",
+  "Selected GopFramebuffer provides UEFI GOP framebuffer and legacy display integration; no MediaTek DSI/OVL/MUTEX display driver exists in the upstream catalog.",
+]
+configuration = [
+  "board.toml [components] include GopFramebuffer; [payload] kernel_args includes serial=3 and debug=0x14e; [payload.adt] vmm-present 1 and fresh ADT framebuffer handoff come from the common generator.",
+  "configs/bootstrap_defconfig sets CONFIG_XNU_NATIVE_LEGACY_DISPLAY=n and CONFIG_XNU_NATIVE_MOBILE_DISPLAY=n for the bootstrap; patches/xnu-12377/series applies uke-video-console-physical-fb.patch and uke-video-console-text.patch to draw on the GOP framebuffer.",
+  "No panel timing, lane mapping, DSI PHY or backlight registers are encoded in dts/tb375fc.dts or board.toml yet.",
+]
+procedure = [
+  "Read the display guide and the TB375FC hardware evidence; on a rooted device capture atag,videolfb, /sys/class/drm/card0-DSI-1, panel DTBO and backlight nodes to settle the panel variant and init sequence.",
+  "Implement or adapt the MTK DSI dual-port, display OVL/MUTEX/WDMA, panel reset/GPIO/regulator and PWM/dual-backlight control with GopFramebuffer presentation.",
+  "Verify a known frame with correct geometry and colors, then userland presentation and brightness controls at 60/120 Hz.",
+]
+findings = [
+  "The bootstrap kernel can draw a console on the UEFI GOP framebuffer through the sheng/uke video console patches, but this is not a full display driver and does not drive the MTK display pipeline.",
+  "The 2026-12-27 collection could not read /proc/device-tree/chosen/atag,videolfb, /sys/class/graphics/fb0 or dmesg; the panel variant and LCM string remain unresolved and both Tianma and BOE firmware files are present in /vendor/firmware.",
+  "The panel is dual-DSI (DSI0 plus DSI1 slave) and runs at 120 Hz in the stock system; the logical desktop orientation is rotated 270 degrees (installOrientation 3), which must be reflected in display timing and touch mapping.",
+  "Community liimagination reports a 120 Hz native display on TB375FC, but its repository has no top-level license; treat its hardware facts as reference and implement with compatible sources.",
+]
+completion = [
+  "A known frame appears with correct geometry and colors, then userland presentation and backlight controls work.",
+  "Panel variant, DSI timing, lane count, reset/power sequence and dual-DSI split are documented and match device FDT.",
+  "120 Hz presentation and brightness control work without the GOP-only bootstrap console path.",
+]
+limits = [
+  "No MTK display controller, DSI, panel init, brightness or backlight driver is implemented.",
+  "Panel variant (Tianma vs BOE), LCM string, timing and lane configuration are unconfirmed on this unit.",
+  "Only the UEFI GOP framebuffer console path is available in the bootstrap.",
+]
+next_action = [
+  "After root, capture atag,videolfb, panel/lcm identifiers, DSI/panel DTBO and backlight sysfs to determine the panel variant and timing.",
+  "Port the MTK dual-DSI display pipeline and backlight with GopFramebuffer or a dedicated board display kit, then record a device-verified known-frame checkpoint.",
+]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "GopFramebuffer selection, GOP payload loader and bootstrap kernel arguments." },
+  { kind = "source", reference = "patches/xnu-12377/series", result = "uke video console physical framebuffer and text patches included in the bootstrap series." },
+  { kind = "source", reference = "configs/bootstrap_defconfig", result = "Legacy/mobile native display configs disabled for the bootstrap; ARM DT platform enabled." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC display facts: 2944x1840 dual-DSI VDO, Tianma NT36532/BOE variants, 120 Hz and backlight addresses." },
+  { kind = "source", reference = "https://unixnu.com/porting/display", result = "Display porting guidance for controller/GOP, panel, stride, timing, backlight and presentation." },
+]
+
+[[area]]
+id = "input"
+status = "planned"
+components = []
+paths = ["dts/**", "proprietary-files.txt", "board.toml", "configs/**", "package/**", "scripts/*touch*", "scripts/*hid*"]
+inputs = [
+  "Touch controller: Novatek NT36532 on SPI2 0x11012000 (DT /soc/spi2@11012000/novatek@0 with novatek,pen-support, reset/irq GPIO and MP criteria; pinctrl nt36532_* groups present); EINT9 GPIO9 GIC SPI 309 per TB375FC hardware evidence.",
+  "Touch firmware names listed in /vendor/firmware: novatek_ts_fw_tm.bin (Tianma) and novatek_ts_fw_boe.bin (BOE); both are unreadable without root, so hashes remain provisional in proprietary-files.txt.",
+  "Buttons from the collection: /dev/input/event0 mtk-kpd reports KEY_VOLUMEDOWN and 0x00f9; PMIC keys mtk-pmic-keys use spmi-pmic-irq 48/49/51/52 and mtk-kpd uses GICv3 170 Edge; DT node kp@1c00e000 (KPD) and MT6363 TOPSTATUS per hardware evidence; board.toml ADT button names hold, voldown, volup.",
+  "Pen: Lenovo Tab Pen Plus exposes Lenovo Tab Pen Plus Mouse/Consumer Control on event9/event10, and stock properties enable pen support (ro.vendor.config.lgsi.pen.bluetooth_key.support=1, ro.surface_flinger.set_pen_timer_ms=10000); touch events 1-7 were permission denied.",
+]
+configuration = [
+  "board.toml [payload.adt.buttons.strings] button-names = [hold, voldown, volup], [adt.buttons.u32] home-button-type = 2, [adt.product.string] model = lenovo,tb375fc.",
+  "No input driver component is selected: the catalog's ShengHidInput/ShengNovatekTouch rely on QcomGeniSpi and do not match MTK SPI2; configs/bootstrap_defconfig does not enable a HID/touch input path.",
+  "The display orientation is ROTATION_270 (installOrientation 3 in the dumpsys output), which is the target mapping for touch coordinates.",
+]
+procedure = [
+  "Read the input guide; on a rooted device confirm the Novatek chip ID, IRQ GPIO, SPI mode/rate, firmware variant and panel LCM name.",
+  "Adapt or write an MTK SPI transport callback for the Novatek protocol (identify, parse/download firmware, read frames) and a board probe that owns reset/power/IRQ pins.",
+  "Publish contact frames and pen/button reports through IOHIDFamily; verify coordinate orientation, simultaneous contacts, release events and buttons.",
+]
+findings = [
+  "The device tree and pinctrl names identify Novatek NT36532 on SPI2; both panel-variant firmware files exist in /vendor/firmware but the read-only collection could not read them, so the active variant and SHA-256 are pending root.",
+  "The stock read-only collection showed only event0 mtk-kpd and the Lenovo pen devices by name; touch event nodes 1-7 were permission denied and no novatek IRQ line appeared in /proc/interrupts output, so the driver binding and interrupt delivery are not independently confirmed yet.",
+  "The generic Novatek/HID components in the catalog are coupled to Qualcomm GENI SPI and cannot be selected as-is for MTK SPI2; an MTK transport and board integration are required.",
+  "Community liimagination reports working touch and pen on TB375FC, including 120 Hz display integration; its facts are used as reference only.",
+]
+completion = [
+  "Touches map to the display, simultaneous contacts keep stable IDs, release events arrive, and buttons produce expected HID reports.",
+  "Touch firmware downloads successfully over SPI2 with the board reset/power sequence and reports correct geometry in the 2944x1840 rotated desktop orientation.",
+  "Power, volume up/down and pen inputs are delivered through the expected HID consumers.",
+]
+limits = [
+  "No MTK SPI transport, Novatek touch or HID input driver is implemented in this repository.",
+  "Touch firmware hashes, active panel variant, touch interrupt line and event node permissions are unresolved.",
+  "Pen support is only observed as stock input devices and properties, not implemented.",
+]
+next_action = [
+  "After root, read and hash /vendor/firmware/novatek_ts_fw_tm.bin and _boe.bin, read the touch device's driver/IRQ binding and panel LCM name, and update proprietary-files.txt and this area.",
+  "Implement the MTK SPI transport and Novatek NT36532 board probe, then verify touch, pen and PMIC/KPD buttons on the device.",
+]
+evidence = [
+  { kind = "source", reference = "proprietary-files.txt", result = "Mali firmware pin and provisional Novatek/Novatek/BT/Wi-Fi entries pending root hashes." },
+  { kind = "source", reference = "board.toml", result = "ADT button mapping and product model used by button HID." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC facts: Novatek NT36532 on SPI2, EINT9/GPIO9, pen and touch support." },
+  { kind = "source", reference = "https://unixnu.com/porting/input", result = "Input porting guidance for bus, sensor protocol, firmware, pins, interrupts and HID reports." },
+]
+
+[[area]]
+id = "gpu"
+status = "planned"
+components = []
+paths = ["proprietary-files.txt", "dts/**", "board.toml", "configs/**", "package/**", "scripts/*gpu*", "scripts/*mali*"]
+inputs = [
+  "GPU from TB375FC hardware evidence: Mali-G615 MC5, GPU_ID 0xB8A31030, PAN_ARCH 11, 5 cores, CSF MCU v2.5, MMIO 0x13000000, GPUEB 0x13c00000, OPP0 1400 MHz, idle 265 MHz at 0.60 V; DT node mali@13000000 with operating-points-v2 and power domain links.",
+  "Device collection confirms 13000000.mali, 13c00000.gpueb, 112000.gpu-fdvfs/gpu-qos, interrupts GICv3 616/617/618 (mali) and 620 (gpueb_mboxdev), ro.hardware.vulkan=mali, ro.hardware.egl=meow and graphics.gpu.profiler.support=true.",
+  "Firmware from the 2026-12-27 collection: /vendor/firmware/mali_csffw.bin, 290816 bytes, SHA-256 4e41030636f730feef28e0dc00c98b9846beb5f98f0dc5836b616509f3d7d46c, pinned in proprietary-files.txt.",
+  "No Mali component exists in the upstream components.toml; community sources Ken-u/Mali (BSD-2-Clause-Patent, Mali CSF kernel driver) and Ken-u/MaliMetal (BSD-2-Clause-Patent, PanVK/metal2vulkan/Metal) are the clean-license reference bases.",
+]
+configuration = [
+  "No GPU component or kit is selected in board.toml; configs/bootstrap_defconfig has no GPU driver or Metal payload configuration.",
+  "proprietary-files.txt pins mali_csffw.bin for the gpu consumer; board.toml kernel_args and ADT do not yet carry GPU memory, power or firmware inputs.",
+  "The SoC DTSI does not export a GPU node or GPU power/clock inputs yet.",
+]
+procedure = [
+  "Read the GPU guide; identify GPU/GMU generation, registers, interrupts, SMMU/DMA, power/clock and OPP values from the device DT and community evidence.",
+  "Adapt Ken-u/Mali for MT6897 gpueb/power/clock/OPP and load mali_csffw.bin from .cache/firmware; add a board build recipe and selectable component/kit.",
+  "Integrate PanVK/metal2vulkan/Metal frontend and verify firmware boot, submission/fences, a known rendered image and Metal presentation.",
+]
+findings = [
+  "The device exposes the Mali-G615 CSF GPU at 0x13000000 with GPUEB at 0x13c00000 and three GPU interrupts plus a GPUEB mailbox interrupt; this matches the community hardware evidence for TB375FC.",
+  "The firmware file was readable in the read-only collection and its SHA-256 and size are pinned; no driver currently consumes it.",
+  "The upstream component catalog has no MediaTek/Mali GPU component; the Qualcomm Adreno740/AdrenoMetal path cannot be reused.",
+  "Community liimagination demonstrates NativeMetal-on-Mali-G615 at 120 Hz on TB375FC, but has no top-level license; Ken-u/Mali and Ken-u/MaliMetal provide permissively licensed bases.",
+]
+completion = [
+  "GPU submissions complete, mapping/fence handling is correct, a known image renders, and the selected Metal client presents it.",
+  "mali_csffw.bin loads through the verified firmware path and GPU power/clock/OPP transitions match the board rail policy.",
+  "GPU memory/DMA windows and cache policy are documented in the memory area.",
+]
+limits = [
+  "No Mali kernel driver, GPU firmware loader, power management or Metal frontend is integrated.",
+  "GPU DMA/SMMU windows and GPU power domain votes are not implemented or captured.",
+  "No device-verified GPU result exists for this repository.",
+]
+next_action = [
+  "Vendor or adapt Ken-u/Mali for MT6897 GPUEB/OPP0/power/clock and add the build recipe and firmware consumption from .cache/firmware.",
+  "Capture the GPU DT node and power/clock controls after root to fill the board inputs, then verify firmware startup and PanVK submission on the device.",
+]
+evidence = [
+  { kind = "source", reference = "proprietary-files.txt", result = "mali_csffw.bin 290816 bytes with SHA-256 4e41030636f730feef28e0dc00c98b9846beb5f98f0dc5836b616509f3d7d46c for consumer gpu." },
+  { kind = "source", reference = "https://github.com/Ken-u/Mali", result = "BSD-2-Clause-Patent Mali CSF kernel driver reference for the G615 adaptation." },
+  { kind = "source", reference = "https://github.com/Ken-u/MaliMetal", result = "BSD-2-Clause-Patent PanVK/metal2vulkan/Metal plugin reference for the GPU userspace stack." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC GPU facts: Mali-G615 MC5, 0x13000000, GPUEB, CSF v2.5, OPP0 1400 MHz and NativeMetal result." },
+  { kind = "source", reference = "https://unixnu.com/porting/gpu", result = "GPU porting guidance for generation, firmware, power, memory, submission, fences and Metal presentation." },
+]
+
+[[area]]
+id = "network"
+status = "planned"
+components = []
+paths = ["proprietary-files.txt", "dts/**", "board.toml", "configs/**", "package/**", "scripts/*wifi*", "scripts/*bt*"]
+inputs = [
+  "Wireless from TB375FC hardware evidence: MediaTek ConnSys soc7_0 + MT6637, ConnSys 0x18000000, BGFSYS 0x18800000, EMI reserved 0x8cc00000, GIC SPI Wi-Fi 921/645 and BT 924/646/923; device DT nodes consys@18000000, bt@18000000, connfem and connscp.",
+  "2026-12-27 device collection: net interfaces include wlan0, p2p0 and p2p1; interrupts show wlan0 at GICv3 921 and 645 plus BTCVSD_ISR_Handle at GICv3 929; properties ro.boot.version=WiFi, ro.odm.lenovo.tablet=wifi, ro.mediatek.wlan.p2p=1, ro.mediatek.wlan.wsc=1 and Lenovo Wi-Fi/Bluetooth MACs (not committed).",
+  "Partitions connsys_wifi_a/b (sdc42/73) and connsys_bt_a/b (sdc41/72) exist in the by-name collection; /vendor/firmware lists wifi.cfg, BT_FW.cfg, connfem.cfg, conninfra.cfg, txpowerctrl.cfg, WIFI_RAM_CODE_soc7_0_1_1.bin, soc7_0_ram_wmmcu_1_1_hdr.bin, soc7_0_ram_mcu_1_1_hdr.bin and soc7_0_ram_bt_1_1_hdr.bin (plus 1a/1b variants); contents unreadable without root.",
+  "No MediaTek Wi-Fi/BT component exists in the upstream catalog; Ath12kWifi and QcaBluetooth are Qualcomm-specific and are not selected.",
+]
+configuration = [
+  "No network component is selected in board.toml; configs/bootstrap_defconfig has no Wi-Fi or Bluetooth stack.",
+  "proprietary-files.txt records the provisional WIFI_RAM_CODE_soc7_0_1_1.bin, soc7_0_ram_wmmcu_1_1_hdr.bin, soc7_0_ram_mcu_1_1_hdr.bin and soc7_0_ram_bt_1_1_hdr.bin entries with TBD hashes for the network consumer.",
+  "The board DTS currently has no network node; the SoC DTSI does not describe ConnSys, connfem or Wi-Fi/BT power/clock/IRQ.",
+]
+procedure = [
+  "Read the network and Bluetooth guides; on a rooted device capture the ConnSys/connfem DT nodes, interrupt lines, firmware hashes and calibration files from /vendor/firmware.",
+  "Implement or adapt a MediaTek ConnSys/ConnWLAN/BT stack for soc7_0 (WMT/MCU firmware, power/clock/EMI, PCIe or AXI bus as applicable) with board firmware access from .cache/firmware.",
+  "Verify firmware services, scanning, association, address configuration, sustained traffic, and Bluetooth controller operation with the selected OS interfaces.",
+]
+findings = [
+  "The stock system exposes wlan0/p2p0/p2p1 and its vendor firmware directory contains ConnSys soc7_0 firmware and calibration files; the read-only collection could not read file contents or dmesg, so hashes and calibration provenance remain pending root.",
+  "The collected GIC lines show wlan0 at 921/645 and BTCVSD_ISR_Handle at 929; the community hardware evidence also lists BT SPI 924/646/923, so the complete BT interrupt map must be verified on the device.",
+  "Wi-Fi/BT firmware and calibration files must stay in local .cache/firmware; MAC addresses observed in getprop must not be committed.",
+  "Community liimagination reports Wi-Fi 6 and Bluetooth working on TB375FC, but has no top-level license; use only facts and permissively licensed code for any implementation.",
+]
+completion = [
+  "Scanning, association, address configuration and sustained receive/transmit traffic pass with the selected firmware.",
+  "Bluetooth controller initialization and HCI traffic work with the chosen stack.",
+  "Firmware and calibration files are pinned by SHA-256 in proprietary-files.txt and their OS interface is verified on the device.",
+]
+limits = [
+  "No MediaTek Wi-Fi or Bluetooth driver, firmware loader or OS interface is implemented.",
+  "Firmware SHA-256 values, calibration files, ConnSys DT nodes and BT interrupt map are unconfirmed without root.",
+  "The board is Wi-Fi-only; cellular is covered separately as not-applicable.",
+]
+next_action = [
+  "After root, read and hash /vendor/firmware Wi-Fi/BT/ConnSys files and capture the ConnSys/connfem/Bluetooth DT nodes and interrupts; update proprietary-files.txt.",
+  "Choose or implement a permissively licensed MTK ConnSys/WLAN/BT base, integrate board firmware/power/clock inputs, and verify scan, association and traffic on the device.",
+]
+evidence = [
+  { kind = "source", reference = "proprietary-files.txt", result = "Provisional Wi-Fi and Bluetooth firmware entries on stock TB375FC, hashes pending root capture." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC network facts: ConnSys soc7_0 + MT6637, addresses, interrupts and Wi-Fi 6/BT reports." },
+  { kind = "source", reference = "https://unixnu.com/porting/network", result = "Network porting guidance for radio identification, firmware, interrupts, DMA and OS interface." },
+  { kind = "source", reference = "https://unixnu.com/porting/bluetooth", result = "Bluetooth porting guidance and firmware/controller considerations." },
+]
+
+[[area]]
+id = "cellular"
+status = "not-applicable"
+components = []
+paths = ["board.toml", "dts/**", "proprietary-files.txt"]
+inputs = [
+  "Check whether the board variant carries a cellular modem, SIM slot or modem partitions.",
+]
+configuration = [
+  "No cellular component is selected in board.toml and no modem node or cellular firmware is planned in this repository.",
+]
+procedure = [
+  "Read the board variant properties and the by-name partition list from the read-only collection.",
+  "If a cellular variant is ever encountered, revisit this area with its modem firmware, EFS/NV, QMI/QRTR, SIM and data-session requirements.",
+]
+findings = [
+  "The 2026-12-27 read-only collection identifies the unit as the Wi-Fi-only SKU: ro.odm.lenovo.tablet=wifi and ro.boot.version=WiFi, and the by-name list (sdc1..82) contains no modem_a/modem_b or other modem partition.",
+  "No SIM state or cellular data session was observed; telephony properties present in the generic MTK property set do not indicate fitted cellular hardware on this variant.",
+  "This port targets the Wi-Fi-only TB375FC PRC unit; the cellular area is outside scope.",
+]
+completion = [
+  "The record states that the board has no fitted modem, so no cellular component, firmware, SIM identity or data session is required for this port.",
+]
+limits = [
+  "The board is Wi-Fi-only and no cellular radio is fitted; the area does not apply to this port.",
+  "Revisit if a TB375FC/TB373FU variant with a cellular modem is ported.",
+]
+next_action = [
+  "Revisit this area only if a cellular variant or modem-enabled board is brought into scope.",
+]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "Board identity and component selection; no cellular component is selected." },
+  { kind = "source", reference = "https://unixnu.com/porting/records", result = "Rule that an area outside the board scope is recorded as not-applicable with the reason in limits." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC materials describe the Wi-Fi-only tablet variant." },
+]
+
+[[area]]
+id = "audio"
+status = "planned"
+components = []
+paths = ["dts/**", "proprietary-files.txt", "board.toml", "configs/**", "package/**", "scripts/*audio*"]
+inputs = [
+  "Device DT: adspsys@1e000000, adsp-core0@1e050000, adsp-core1@1e0c0000, audio-sram@11059000, mt6897-afe-pcm at 0x11050000 and modem/audio mailbox interrupts GICv3 767-774; SCP IPC GICv3 745-750.",
+  "Audio hardware from TB375FC evidence: 4x AW883xx SmartPA on I2C6 0x11280000 addresses 0x34-0x37, with mtk-eint 19-22 aw883xx interrupts in /proc/interrupts; vendor firmware aw883xx_acf_gyt.bin, aw883xx_acf_yc.bin, awinic_params.bin and awinic_sinwave_params.bin listed in /vendor/firmware.",
+  "Partitions audio_dsp_a/b (sdc23/53), scp_a/b (sdc26/56) and spmfw_a/b (sdc22/52) exist; /sys/class/sound, smartpa and audio_dsp services are present in stock Android; /proc/asound/cards was permission denied in the read-only collection.",
+  "No MediaTek audio component exists in the upstream catalog; Qcom Adsp/Gpr/audio components are Qualcomm-specific and are not selected.",
+]
+configuration = [
+  "No audio component or kit is selected in board.toml; configs/bootstrap_defconfig has no audio driver or route.",
+  "patches/xnu-12377/series includes sheng audio addon mount and amp patches (zzyd-sheng-audio-addon-mount.patch, zzyf-sheng-amp.patch) but there is no TB375FC board audio implementation behind them.",
+  "board.toml ADT does not declare audio nodes; no audio firmware is pinned yet.",
+]
+procedure = [
+  "Read the porting guides and the TB375FC audio hardware evidence; on a rooted device capture /proc/asound/cards, DAI links, mixer controls and amplifier configuration.",
+  "Implement or adapt ADSP/SCP boot and MTK AFE, AW883xx SmartPA I2C/GPIO control and the required firmware/route definitions for four speakers, microphones and headset.",
+  "Verify each declared route through playback and capture, including start/stop, volume and mute.",
+]
+findings = [
+  "The stock system exposes the MTK AFE platform device, ADSP/SCP nodes, four AW883xx interrupt lines and AW883xx tuning containers; audio services are running, confirming the audio hardware is of the expected MediaTek + AW883xx design.",
+  "The read-only collection could not read /proc/asound/cards and many sysfs entries without root; route topology, DAI format and speaker mapping are unresolved.",
+  "The board kernel patch series contains sheng audio addon/amp patches, but no board audio driver or firmware consumption exists yet.",
+  "Community liimagination reports four-speaker audio working on TB375FC; its repository has no top-level license and is used as a hardware fact reference only.",
+]
+completion = [
+  "Each declared route carries the selected audio format through playback or capture and handles start/stop correctly.",
+  "Speaker, microphone and headset routes match the hardware design and survive repeated playback/capture cycles.",
+  "Audio firmware, tuning data and DSP ownership are documented and available through local firmware inputs.",
+]
+limits = [
+  "No ADSP/SCP, MTK AFE, AW883xx SmartPA or audio route implementation exists in this repository.",
+  "Audio cards, DAI links, firmware/tuning hashes and speaker mapping are unconfirmed without root.",
+  "No device-verified audio result exists for this repository.",
+]
+next_action = [
+  "After root, capture /proc/asound/cards, DAI links, mixer controls, dmesg and AW883xx firmware hashes; record the route design in this area.",
+  "Select or implement a permissively licensed MTK audio/AW883xx stack, integrate DSP firmware and verify speaker/mic/headset playback and capture on the device.",
+]
+evidence = [
+  { kind = "source", reference = "patches/xnu-12377/series", result = "Includes sheng audio addon mount and amp patches with no TB375FC audio board implementation yet." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC audio facts: four AW883xx SmartPA at I2C6 0x34-0x37, AFE and four-speaker reports." },
+  { kind = "source", reference = "https://unixnu.com/porting/drivers", result = "Driver adaptation checklist including DSP/audio integration requirements." },
+]
+
+[[area]]
+id = "power"
+status = "planned"
+components = []
+paths = ["dts/**", "proprietary-files.txt", "board.toml", "configs/**", "package/**", "scripts/*power*", "scripts/*battery*"]
+inputs = [
+  "Power hardware from TB375FC evidence: MT6363/MT6368/MT6685 PMICs on SPMI, MT6375 charger at I2C5 0x11f01000 address 0x34, MM8013A fuel gauge at I2C7 0x11d02000 address 0x55, 10200 mAh battery; device DT has spmi@1cc04000 with pmic@4 and second_pmic@5, mt6375@34 nodes and MT6363 keys.",
+  "2026-12-27 collection: power_supply lists battery, battery_mm8013, mtk-master-charger, mtk-mst-*/mtk-slv-* chargers, primary_chg and PS5170; battery reports 10200000 uAh design charge, 71% capacity, 4161 mV, 25.9 C, USB PD/PPS; thermal class exposes 33 thermal zones and 17 CPU thermal zones; /sys/class/thermal type read was denied.",
+  "Interrupts include spmi_nack GICv3 498, rcs_irq spmi-pmic-irq 4, MT6375 charger/TC PC lines and PMIC keys 48/49/51/52; SCP/mcupm/sspm mailbox interrupts are present.",
+]
+configuration = [
+  "board.toml [payload.adt] sleep-disabled = 1 and [adt.defaults.u32] vmm-present = 1 because no Apple PMGR/SEP is published and AppleImage4 previously blocked on root power domain; [adt.chosen.u32] kernel-ctrr-to-be-enabled = 0.",
+  "No power, battery, charger or thermal component is selected in board.toml; configs/bootstrap_defconfig has no PMIC/charger/thermal driver.",
+  "patches/xnu-12377/series includes zzye-sheng-cpu-idle.patch; no board power policy or regulator ownership is implemented.",
+]
+procedure = [
+  "Read the power guide; on a rooted device capture /sys/class/regulator, thermal zone types, charger and fuel-gauge sysfs, and PMIC interrupt map.",
+  "Implement or adapt the MT6363/MT6368/MT6685 regulator, MT6375 charger, MM8013A battery, thermal and CPU idle policy for the TB375FC rails.",
+  "Verify battery readings, charging state and each claimed sleep/resume transition with its dependent peripherals, and only then remove sleep-disabled if the platform supports it.",
+]
+findings = [
+  "The stock system reports the expected MediaTek charger/fuel-gauge power supply topology and a 10.2 Ah battery; all values were captured read-only without root but regulator and thermal detail was limited by permissions.",
+  "The board currently disables sleep in the ADT because the Apple root power domain is not available and launchd blocked on the Image4 ignition blob; the bootstrap is not expected to support suspend/resume yet.",
+  "No PMIC, regulator, charger, battery or thermal component exists in the catalog for MediaTek; a board power service must be written or adapted from a permissively licensed source.",
+  "The 33 thermal zones and 17 CPU cooling/thermal zones show thermal management will require board-specific mapping before desktop use.",
+]
+completion = [
+  "Declared power controls and battery readings match observations; each claimed sleep/resume transition restores its dependent peripherals.",
+  "Regulators, chargers, fuel gauge and thermal zones are owned by the kernel without conflicting with the stock bootloader or firmware.",
+  "Charging, battery reporting and thermal throttling work with the chosen OS power policy.",
+]
+limits = [
+  "No PMIC/regulator/charger/battery/thermal driver or power management policy is implemented.",
+  "Sleep is intentionally disabled in the ADT and has not been re-evaluated with a driven PMGR/power domain.",
+  "Regulator tree, charger behavior under OS control and thermal mapping are unconfirmed without root.",
+]
+next_action = [
+  "After root, capture regulator, charger, battery and thermal sysfs plus the PMIC interrupt map and update this area.",
+  "Implement a permissively licensed MTK PMIC/charger/battery board service, verify readings and charging, then evaluate sleep/resume with peripherals.",
+]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "Platform ADT defaults vmm-present=1 and sleep-disabled=1, plus kernel-ctrr-to-be-enabled=0." },
+  { kind = "source", reference = "configs/bootstrap_defconfig", result = "Bootstrap kernel config without PMIC, charger, battery or thermal drivers." },
+  { kind = "source", reference = "https://github.com/liimagination/UniXNU-tb375fc", result = "Community TB375FC power facts: MT6363/6368/6685, MT6375 charger, MM8013A gauge and 10200 mAh battery." },
+  { kind = "source", reference = "https://unixnu.com/porting/power", result = "Power porting guidance for regulators, clocks, battery units, firmware ownership and transitions." },
+]
+
+[[area]]
+id = "packaging"
+status = "implemented"
+components = ["XnuPrelink", "DarwinBoot"]
+paths = ["scripts/**", "configs/**", "patches/**", "soc/mt6897/patches/**", "board.toml", "ci/**", ".github/workflows/**", "README.md"]
+inputs = [
+  "XNU xnu-12377.121.6 pinned at ac9718fb1af618d5ce8678d0dc6e8a58f252216f through the OS profile and unixnu.lock; framework pinned at e839161d2405ef2fcb4bea26ba72e6203aabc1bf by ci/framework-revision; Apple clang Xcode 26.6 on macos-26 is required for arm64e.",
+  "IPSW inputs come from the selected OS profile (macos-27.3-26C5035r) and are fetched from Apple by the build; UNIXNU_UNIQUE_CHIP_ID is an 8-hex-digit platform seed baked into images and never stored in the repository; UNIXNU_LAB_PASSWORD is a repository secret; the Data seed is created by ./unixnu build kernel payload --os macos-27 --init-data in the kernel-seed-payload job.",
+  "Boot image requirements: boot_a 64 MiB, no fastboot boot, stock init_boot_a untouched; the Plan B route packs BootShim + 8 MiB FD + 62 MiB payload (0x40800150..0x44601000) into boot_a, while the UEPL 192 MiB window at 0xC0000000 is the fallback; board.toml [payload] volume TB375FC, size_mib 62, loader firmware; [payload.adt] packed_data_ramdisk true and persistent_data true.",
+]
+configuration = [
+  "board.toml base [kernel] defconfig bootstrap_defconfig and [os_overrides.\"macos-27.3-26C5035r\"] override defconfig tb375fc_macos_defconfig, config_fragments common/mt6897/macos, patch_series arch/soc/os/device (11 device patches rebased cleanly), archives with SoftwareAES/AppleKeyStoreState and build-tb375fc-stubs/storage; [payload] size_mib 62, macOS kernel_args, [payload.adt] chip_id 6050 and root_match_volume_uuid 84581E99-85BE-4957-AC53-2947E887B3E4; [payload.runtime] target macos27, build 26C5035r, data_gib 110, boot_shims true, gpu_addon false.",
+  "configs/tb375fc_macos_defconfig (and the identical 4k variant) enables 4 KiB pages, source corecrypto bootstrap, source storage/owner-root audit+trust, tb375fc-stubs/storage archives and the bound Data volume UUID; configs/bootstrap_defconfig keeps the iPadOS 27.0.1 route; patches/xnu-12377/series lists the sheng 27 bring-up, storage, console and TB375FC diagnostic/root patches.",
+  "scripts/package.sh is the byte-identical upstream main template (sha256 7ff59d035f76c21bd63e91610ab0987ffe3c7cd87cd6a8f82494c0621fb4c9de, 9748 bytes); .github/workflows/macos27.yml runs manual macos-26 jobs kernel-seed-payload (./unixnu build kernel payload --os macos-27 --init-data) and userdata (./unixnu build userdata --os macos-27, zstd --sparse, split 1536M, per-chunk CMS), sealing every artifact with ci/seal-outputs.py to ci/recipient.pem; .github/workflows/porting-record.yml runs the upstream record check.",
+]
+procedure = [
+  "Check out UniXNU main at the ci/framework-revision commit, run ./unixnu defconfig tb375fc_macos_defconfig --os macos-27, ./unixnu fetch --os macos-27, then ./unixnu build kernel payload --os macos-27 --init-data (or --data-ramdisk for an existing seed) and ./unixnu build userdata --os macos-27 on macos-26 with Xcode 26.6.",
+  "The firmware-bootimg CI job overlays the embedded uefi-tb375fc/ onto pinned Mu-Silicium 964a886f + Mu_Basecore 7e2a44a, runs ./unixnu build firmware --uefi $UEFI_DIR --edk2 $EDK2_DIR and ./unixnu bootimg --uefi $UEFI_DIR --ramdisk none (Plan A boot.img), and seals SILICIUM_UEFI.fd/boot.img/boot.json; a Plan B boot.img with payload.img is assembled on the operator host after unsealing.",
+  "From a clean checkout the fixed script runs deps, preflight, patches, build, pack and verify (scripts/package.sh --os macos-27 --page-size 4k; --dry-run prints the resolved plan); record each output, revision, manifest and result in this area.",
+]
+findings = [
+  "The operator CI line is macos27.yml: it checks out the pinned UniXNU main commit, builds the macOS 27.3 kernel/payload/Data seed (plus userdata in a second job), encrypts outputs with ci/seal-outputs.py using our RSA-4096 recipient certificate, stores the Actions cache only through ci/cache-crypt.sh, and uploads redacted text logs.",
+  "The fixed scripts/package.sh is the exact upstream main digest and mode; board.toml carries [package], [package.defconfig], [arch], [userdata], [bootimg] and the macOS [os_overrides], and Linux defconfig/fetch/status/tree/patch-apply/package/kernel(prelink)/userdata dry-run passed; real payload/userdata need macOS.",
+  "Firmware and boot images are built outside this CI (a Mu-Silicium tb375fcPkg checkout is still required via --uefi); the payload.img size_mib 192 budget and boot_a 64 MiB / vendor_boot outer FAT (~35 MiB) geometry remain to be validated in hardware.",
+  "The bootstrap defconfig uses prelinked crypto bootstrap and an empty prelink regression policy because the 27.0.1 regression policy requires sheng display/HID components not present on TB375FC; this remains a packaging limitation for full desktop payloads.",
+  "The payload size_mib 192 setting has not been reconciled with the reported LK vendor_boot outer FAT limit (~35 MiB) and must be checked before flashing; owned_memory_size and the macOS ADT values are candidates from the sheng profile and need TB375FC memory-map validation.",
+]
+completion = [
+  "macos27.yml kernel-seed-payload and userdata jobs succeed, artifacts unseal with the operator key, kernel and payload contain all declared inputs, and the boot image matches the bootloader format and size limit.",
+  "scripts/package.sh runs all fixed steps with a tb375fc UEFI checkout and writes boot.img, payload.img, kernel.macho and package.manifest.json with matching sizes and hashes.",
+  "The workflow passes from a clean checkout in the public fork with the required secrets and inputs, artifacts are downloaded and unsealed, then the run is deleted.",
+]
+limits = [
+  "No CI run, package.sh release run or end-to-end boot image has been produced by this repository yet; macOS payload/userdata remain unverified on hardware.",
+  "The Mu-Silicium tb375fcPkg checkout is not public; the Apple IPSW, trust caches and Data seed are operator/CI inputs; GPU, display, touch and Wi-Fi components are not implemented.",
+  "Apple IPSW, trust cache, Data seed and vendor firmware are operator-supplied and not committed; the encryption key and platform seed are secrets.",
+]
+next_action = [
+  "Run macos27.yml on the public fork (kernel-seed-payload first, then userdata), unseal and verify artifacts, and record the host result; then provide the tb375fc UEFI checkout for firmware/bootimg.",
+  "Publish or pin the TB375FC Mu-Silicium firmware checkout and add a firmware/bootimg job once available.",
+]
+evidence = [
+  { kind = "source", reference = "scripts/package.sh", result = "Verbatim upstream main packaging script (9748 bytes) with sha256 7ff59d035f76c21bd63e91610ab0987ffe3c7cd87cd6a8f82494c0621fb4c9de and executable mode." },
+  { kind = "source", reference = "board.toml", result = "Kernel archives, config fragments, patch series, payload and ADT inputs used for image assembly." },
+  { kind = "source", reference = "patches/xnu-12377/series", result = "Ordered board XNU patch series for the 27.0.1 bootstrap." },
+  { kind = "source", reference = ".github/workflows/macos27.yml", result = "Manual macos-26 workflow with kernel-seed-payload and userdata jobs, pinned UniXNU main revision, Xcode 26.6, encrypted cache and CMS-sealed artifacts." },
+  { kind = "source", reference = "https://unixnu.com/porting/packaging", result = "Fixed script rules, steps, board.toml keys, workflow inputs and artifact handling." },
+]
+
+[[area]]
+id = "diagnostics"
+status = "implemented"
+components = ["DarwinBoot"]
+paths = ["package/Tb375fcDiag.*", "patches/xnu-12377/tb375fc-diag-hooks.patch", "patches/xnu-12377/tb375fc-msgbuf-tap.patch", "patches/xnu-12377/tb375fc-user-trace.patch", "scripts/build-tb375fc-stubs.py", "ci/**", ".github/workflows/**", "unixnu.lock", "AGENTS.md"]
+inputs = [
+  "Boot diagnostics inputs: board.toml [payload] kernel_args -v serial=3 debug=0x14e -enable_kprintf_spam use_contiguous_hint=0; no physical serial console is exposed on the tablet, so UEFI GOP/framebuffer, AdvancedLogger/QR and the UFS diagnostic recorder are the log paths.",
+  "TB375FC diagnostic transport package/Tb375fcDiag.c, Tb375fcDiagGlue.c and Tb375fcDiag.h: the recorder is the only UFS controller owner, shares its lock/DMA buffer with the read-only root adapter, and writes only two reserved TBKL slots in mrdump (LUN2 base block 31170552, relative slots 64000 and 64009, 9 x 4096-byte blocks each) committed header-last with length and CRC checks.",
+  "2026-12-27 read-only stock collection (48 files, 12047 lines): recovered identity, DT nodes, interrupts, by-name partitions, props, display modes, battery/charger state and firmware file names; many /proc and /sys files were permission denied without root.",
+]
+configuration = [
+  "configs/bootstrap_defconfig enables CONFIG_XNU_OWNER_ROOT_AUDIT=y, CONFIG_XNU_OWNER_BOOT_MANIFEST=y and the TB375FC stub/storage archives; patches/xnu-12377/series applies tb375fc-diag-hooks.patch, tb375fc-msgbuf-tap.patch and tb375fc-user-trace.patch; scripts/build-tb375fc-stubs.py builds the diagnostic/stub archive from package sources.",
+  "board.toml [payload] kernel_args select verbose kprintf and debug logging; [kernel.prelink] regression_policy empty for the bootstrap; package/Tb375fcDiag.md specifies the watch dog bounded 120-second observation window and the two-slot record format.",
+  "README.md documents the operator workflow: only text logs and recipient-encrypted kernel artifacts leave CI; the checked-in certificate is public and the private key stays with the operator.",
+]
+procedure = [
+  "Build the DEVELOPMENT kernel with the diagnostic patches and package, boot with tbroot=1 and the bounded watchdog, then read the two TBKL slots through the UFS transport on the next stock-Android boot.",
+  "Clear or match slot headers before each experiment; capture console/msgbuf tails, panic text, stage and source/image revision per run.",
+  "On stock Android, run the read-only collection without root where possible; use root only in an approved step to fill permission-denied fields and hash firmware files.",
+]
+findings = [
+  "README.md records independent console/msgbuf tails and panic text recovered from UFS on the physical device and a watchdog restoring the device after a bounded experiment; the 2026-11-09 rounds (090705Z..094112Z) are the baseline diagnostics evidence.",
+  "package/Tb375fcDiag.md warns that the earlier integration reached root-device selection on hardware, while the newer shared READ(10) path and IOKit publication still require separate validation; a successful build is not a successful mount.",
+  "The stock read-only collection shows that non-root access is sufficient for identity, DT node names, interrupts, by-name and many getprop values, but denied for /proc/device-tree model/bootargs/videolfb, dmesg, /proc/iomem, /proc/partitions, /proc/asound/cards, input events 1-7, /sys/class/graphics and firmware contents.",
+  "Diagnostic slots overwrite previous records per experiment and have CRC/incomplete-record detection but no power-failure atomicity; the recorder must remain the sole UFS owner while the read-only root adapter shares its transport.",
+]
+completion = [
+  "Each claimed milestone has a reproducible command, a matching source/image revision and an accessible result.",
+  "The diagnostic recorder captures console/msgbuf tails and panic text from the DEVELOPMENT kernel into the reserved slots and the readback matches the expected CRC and content.",
+  "Stock collection and root capture fields are archived with commands and revisions, and the build CI publishes only logs and recipient-encrypted artifacts.",
+]
+limits = [
+  "No accessible device log file is committed in this repository; the 2026-12-27 collection lives in the project workspace and many fields remain permission-denied without root.",
+  "The shared UFS READ(10) path and IOKit root publication still need separate validation on hardware; the recorder is DEVELOPMENT-only.",
+  "There is no recorded host or device verification of this fork's own boot image yet.",
+]
+next_action = [
+  "After unlock/root, repeat the collection for permission-denied fields (panel LCM, firmware hashes, GPT/userdata LBAs, dmesg) and archive commands and results in the project evidence directory and this record.",
+  "Validate diagnostic slot readback and panic capture on the physical device with a bounded DEVELOPMENT run, then record the device evidence with command, revision and accessible log.",
+]
+evidence = [
+  { kind = "source", reference = "package/Tb375fcDiag.md", result = "Diagnostic recorder transport, slot addresses, ownership rules, bounded watchdog and validation caveats." },
+  { kind = "source", reference = "README.md", result = "Documents UFS log recovery, bounded device rounds, encrypted CI artifacts and operator log workflow." },
+  { kind = "source", reference = "package/Tb375fcDiag.c", result = "Recorder implementation writing the two reserved TBKL slots and consuming console/msgbuf tails." },
+  { kind = "source", reference = "patches/xnu-12377/series", result = "Includes tb375fc-diag-hooks.patch, tb375fc-msgbuf-tap.patch and tb375fc-user-trace.patch." },
+  { kind = "source", reference = "configs/bootstrap_defconfig", result = "Bootstrap config enables owner root audit, boot manifest and the TB375FC diagnostic/storage archives." },
+  { kind = "source", reference = "https://unixnu.com/porting/log-capture", result = "Log capture guidance for UEFI, serial and recovery diagnostics." },
+]

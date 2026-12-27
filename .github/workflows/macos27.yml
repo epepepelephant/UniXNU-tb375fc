@@ -1,0 +1,680 @@
+name: TB375FC macOS 27.3 build
+
+# Manual only: no push/pull_request trigger, so untrusted code never receives
+# repository secrets.  Every output artifact is encrypted to ci/recipient.pem
+# (OpenSSL CMS AuthEnvelopedData, AES-256-GCM, RSA-OAEP-SHA256) before upload;
+# only redacted text logs are uploaded in plaintext.
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Which job(s) to run"
+        type: choice
+        options: [kernel-seed-payload, userdata, firmware-bootimg, all]
+        default: kernel-seed-payload
+      os:
+        description: "OS profile (macos-27 = macos-27.3-26C5035r)"
+        type: choice
+        options: ["macos-27", "macos-27.3-26C5035r", "macos-27.3-26C62"]
+        default: "macos-27.3-26C5035r"
+      framework_repository:
+        description: "UniXNU repository (override only for a fork with an additional profile)"
+        type: string
+        default: "UniXNU/UniXNU"
+      framework_ref:
+        description: "UniXNU commit (empty = ci/framework-revision)"
+        type: string
+        default: ""
+      init_data:
+        description: "First install: create a NEW Data seed (false only reuses a cached seed)"
+        type: boolean
+        default: true
+      data_gib:
+        description: "Data volume GiB (empty = board.toml payload.runtime.data_gib)"
+        type: string
+        default: ""
+      cache_salt:
+        description: "Extra cache key salt (optional)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tb375fc-macos27-${{ github.ref }}-${{ inputs.job }}-${{ inputs.os }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  UNIXNU_DEVICE: ${{ github.workspace }}/device
+  DEFCONFIG: tb375fc_macos_defconfig
+  FRAMEWORK_REVISION: e839161d2405ef2fcb4bea26ba72e6203aabc1bf
+  UNIXNU_IPSW_JOBS: "16"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  kernel-seed-payload:
+    if: inputs.job == 'kernel-seed-payload' || inputs.job == 'all'
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out UniXNU
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.framework_repository || 'UniXNU/UniXNU' }}
+          ref: ${{ inputs.framework_ref || env.FRAMEWORK_REVISION }}
+          path: UniXNU
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Check inputs and secrets
+        id: check
+        env:
+          CHIP: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          CACHE_KEY: ${{ secrets.KERNEL_CACHE_KEY }}
+        run: |
+          [[ "$CHIP" =~ ^[0-9a-fA-F]{8}$ ]] || { echo "::error::secret UNIXNU_UNIQUE_CHIP_ID must be 8 hex digits"; exit 1; }
+          [ -n "$LAB_PASSWORD" ] || { echo "::error::secret UNIXNU_LAB_PASSWORD is required (no insecure default)"; exit 1; }
+          [ -d "$DEVELOPER_DIR" ] || { echo "::error::Xcode 26.6 missing"; exit 1; }
+          [ -f "device/configs/$DEFCONFIG" ] || { echo "::error::device/configs/$DEFCONFIG missing"; exit 1; }
+          if [ -z "${{ inputs.framework_ref }}" ]; then
+            test "$(cat device/ci/framework-revision)" = "$FRAMEWORK_REVISION" || { echo "::error::ci/framework-revision mismatch"; exit 1; }
+            test "$(git -C UniXNU rev-parse HEAD)" = "$FRAMEWORK_REVISION" || { echo "::error::UniXNU checkout is not the pinned commit"; exit 1; }
+          else
+            echo "Using framework override ${{ inputs.framework_ref }} from ${{ inputs.framework_repository }}"
+          fi
+          echo "has_cache_key=$([ -n "$CACHE_KEY" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Install host tools
+        run: |
+          brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3 blacktop/tap/ipsw
+          command -v unifdef >/dev/null || { brew install unifdef; echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"; }
+          echo "OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
+          sw_vers; uname -m; xcodebuild -version
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Select profile and assemble the build tree
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_INPUT: ${{ inputs.os }}
+        run: |
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_INPUT"
+          ./unixnu fetch --os "$OS_INPUT"
+          python3 - "$GITHUB_ENV" "$OS_INPUT" <<'PY'
+          import os, sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          ctx = Context(parser().parse_args(['status', '-D', '../device', '--os', sys.argv[2]]))
+          size_mib = int(ctx.board.get('payload', {}).get('size_mib', 192))
+          if 'macos' in ctx.work.parent.name and size_mib < 160:
+              raise SystemExit(
+                  f'::error::[payload] size_mib={size_mib} is the Plan B-62m window, but the macOS 27.3 '
+                  'kernel.macho alone is about 136 MiB. Before running this job switch the macOS '
+                  'override to the UEPL 192 MiB window ([os_overrides.\"macos-27.3-26C5035r\".payload] '
+                  'size_mib = 192 and [bootimg.image] ramdisk_max_bytes = 199229440), or compress the payload.')
+          with open(sys.argv[1], 'a') as out:
+              out.write(f"WORK_DIR={ctx.work}\n")
+              out.write(f"OS_DIR={ctx.work.parent.name}\n")
+              out.write(f"OS_BUILD={ctx.board.get('ipsw', {}).get('build', '')}\n")
+          print(f"work dir: {ctx.work}; OS build: {ctx.board.get('ipsw', {}).get('build', '')}; payload size_mib {size_mib}")
+          PY
+
+      - name: Key the encrypted cache
+        id: cache-key
+        if: steps.check.outputs.has_cache_key == 'true'
+        env:
+          SALT: ${{ inputs.cache_salt }}
+          DATA_GIB: ${{ inputs.data_gib }}
+          OS_INPUT: ${{ inputs.os }}
+        run: |
+          # Exact key: framework revision, device commit, OS profile, Xcode version,
+          # data_gib and salt.  No prefix restore across device commits: an old
+          # XNU object cache must not be reused for a changed patch series.
+          python3 - "$GITHUB_OUTPUT" <<'PY'
+          import hashlib, json, os, subprocess, sys
+          exact = dict(framework=os.environ['FRAMEWORK_REVISION'], os=os.environ['OS_INPUT'],
+                       xcode=subprocess.check_output(['xcodebuild', '-version'], text=True),
+                       device=os.environ['GITHUB_SHA'], defconfig=os.environ['DEFCONFIG'],
+                       data_gib=os.environ.get('DATA_GIB', ''), salt=os.environ.get('SALT', ''))
+          key = hashlib.sha256(json.dumps(exact, sort_keys=True).encode()).hexdigest()[:32]
+          with open(sys.argv[1], 'a') as out:
+              out.write(f"key=tb375fc-kcache-{key}\n")
+          PY
+
+      - name: Restore the encrypted cache (seed + XNU objects)
+        id: cache
+        if: steps.check.outputs.has_cache_key == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/kcache
+          key: ${{ steps.cache-key.outputs.key }}
+
+      - name: Decrypt the cache
+        if: steps.cache.outputs.cache-matched-key != ''
+        working-directory: UniXNU
+        env:
+          KERNEL_CACHE_KEY: ${{ secrets.KERNEL_CACHE_KEY }}
+        run: bash ../device/ci/cache-crypt.sh unpack "$RUNNER_TEMP/kcache" .
+
+      - name: Build kernel, Data seed and payload
+        id: build
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          UNIXNU_DATA_GIB: ${{ inputs.data_gib }}
+        run: |
+          args=(--os "${{ inputs.os }}")
+          if [ -f "$WORK_DIR/runtime/data.dbr" ]; then
+            args+=(--data-ramdisk "$WORK_DIR/runtime/data.dbr")
+          elif [ "${{ inputs.init_data }}" = true ]; then
+            args+=(--init-data)
+          else
+            echo "::error::no cached Data seed and init_data=false"; exit 1
+          fi
+          ./unixnu build kernel payload "${args[@]}"
+          df -h "$GITHUB_WORKSPACE"
+          ls -l "$WORK_DIR/kernel" "$WORK_DIR/payload" "$WORK_DIR/runtime"
+
+      - name: Seal outputs (kernel, payload, seed)
+        id: seal
+        if: steps.build.outcome == 'success'
+        run: |
+          python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
+            --out "$RUNNER_TEMP/sealed" \
+            --file "kernel/kernel.macho=$WORK_DIR/kernel/kernel.macho" \
+            --file "kernel/kernel.json=$WORK_DIR/kernel/kernel.json" \
+            --file "payload/payload.img=$WORK_DIR/payload/payload.img" \
+            --file "payload/payload.json=$WORK_DIR/payload/payload.json" \
+            --file "runtime/data.dbr=$WORK_DIR/runtime/data.dbr" \
+            --file "runtime/inputs.json=$WORK_DIR/runtime/inputs.json" \
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION"
+
+      - name: Upload sealed outputs
+        if: steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb375fc-macos27-kernel-payload-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sealed/*
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Pack the encrypted cache (success only)
+        id: cache-pack
+        if: steps.build.outcome == 'success' && steps.check.outputs.has_cache_key == 'true' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        working-directory: UniXNU
+        env:
+          KERNEL_CACHE_KEY: ${{ secrets.KERNEL_CACHE_KEY }}
+        run: |
+          rel="${WORK_DIR#"$PWD"/}"
+          bash ../device/ci/cache-crypt.sh pack "$RUNNER_TEMP/kcache" . \
+            "$rel/runtime/data.dbr" "$rel/runtime/inputs.json" "$rel/xnu-inputs.json" \
+            "$rel/tree/.cache/xnu-work" "$rel/tree/.cache/fakeroot" "$rel/tree/build/xnu" \
+            "out/ipsw/$OS_BUILD/kernelcache.decompressed"
+
+      - name: Save the encrypted cache
+        if: steps.cache-pack.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/kcache
+          key: ${{ steps.cache-key.outputs.key }}
+
+      - name: Redacted text logs
+        id: logs
+        if: always()
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          KERNEL_CACHE_KEY: ${{ secrets.KERNEL_CACHE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          destination = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
+          destination.mkdir(parents=True, exist_ok=True)
+          secrets = [os.environ.get(k, '') for k in
+                     ('UNIXNU_UNIQUE_CHIP_ID', 'UNIXNU_LAB_PASSWORD', 'KERNEL_CACHE_KEY')]
+          secrets = [value for value in secrets if value]
+          work = os.environ.get('WORK_DIR', '')
+          sources = []
+          if work:
+              work = Path(work)
+              sources += sorted((work / 'logs').glob('*.log'))
+              sources += sorted((work / 'runtime').glob('*.log'))
+              sources += sorted((work / 'tree' / 'build').glob('*.log'))
+          written = 0
+          for source in sources:
+              if not source.is_file():
+                  continue
+              raw = source.read_bytes()
+              if b'\0' in raw:
+                  continue
+              text = raw.decode('utf-8', 'replace')
+              for value in secrets:
+                  text = text.replace(value, '***')
+              text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-[A-Za-z-]+)=[^\s"\']*',
+                            '***', text, flags=re.I)
+              name = source.name
+              if (destination / name).exists():
+                  name = f'{source.parent.name}-{name}'
+              (destination / name).write_text(text)
+              written += 1
+          print(f'redacted {written} text log(s)')
+          PY
+
+      - name: Upload redacted logs
+        if: always() && steps.logs.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb375fc-macos27-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/public-logs/*.log
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ steps.build.outcome }}
+          SEAL: ${{ steps.seal.outcome }}
+        run: |
+          {
+            echo "## TB375FC macOS 27.3 kernel-seed-payload: ${RESULT:-not-started}"
+            echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
+            echo "UniXNU: $FRAMEWORK_REVISION; Xcode 26.6; standard macos-26 runner."
+            echo "Encrypted artifact: tb375fc-macos27-kernel-payload-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
+            echo "No IPSW, SDK or plaintext kernel is published; the build cache is stored only encrypted."
+            echo "Build only: not a hardware test."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup proprietary and plaintext inputs
+        if: always()
+        run: |
+          rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/kcache" \
+            "$RUNNER_TEMP/public-logs" device/.cache/firmware \
+            "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-*
+
+  userdata:
+    if: inputs.job == 'userdata' || inputs.job == 'all'
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out UniXNU
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.framework_repository || 'UniXNU/UniXNU' }}
+          ref: ${{ inputs.framework_ref || env.FRAMEWORK_REVISION }}
+          path: UniXNU
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Check inputs
+        run: |
+          [ -f "device/configs/$DEFCONFIG" ] || { echo "::error::device/configs/$DEFCONFIG missing"; exit 1; }
+          if [ -z "${{ inputs.framework_ref }}" ]; then
+            test "$(cat device/ci/framework-revision)" = "$FRAMEWORK_REVISION" || { echo "::error::ci/framework-revision mismatch"; exit 1; }
+            test "$(git -C UniXNU rev-parse HEAD)" = "$FRAMEWORK_REVISION" || { echo "::error::UniXNU checkout is not the pinned commit"; exit 1; }
+          fi
+
+      - name: Install host tools
+        run: |
+          brew install openssl@3 blacktop/tap/ipsw zstd
+          echo "OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
+          sw_vers; uname -m; df -h "$GITHUB_WORKSPACE"
+
+      - name: Select profile and assemble the build tree
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_INPUT: ${{ inputs.os }}
+        run: |
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_INPUT"
+          ./unixnu fetch --os "$OS_INPUT"
+          python3 - "$GITHUB_ENV" "$OS_INPUT" <<'PY'
+          import os, sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          ctx = Context(parser().parse_args(['status', '-D', '../device', '--os', sys.argv[2]]))
+          with open(sys.argv[1], 'a') as out:
+              out.write(f"WORK_DIR={ctx.work}\n")
+              out.write(f"OS_DIR={ctx.work.parent.name}\n")
+              out.write(f"OS_BUILD={ctx.board.get('ipsw', {}).get('build', '')}\n")
+          print(f"work dir: {ctx.work}; OS build: {ctx.board.get('ipsw', {}).get('build', '')}")
+          PY
+
+      - name: Build userdata
+        id: userdata
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./unixnu build userdata --os "${{ inputs.os }}" --dry-run
+          ./unixnu build userdata --os "${{ inputs.os }}"
+          df -h "$GITHUB_WORKSPACE"
+          ls -l "$WORK_DIR/userdata"
+
+      - name: Seal and split userdata
+        id: seal
+        if: steps.userdata.outcome == 'success'
+        run: |
+          IMG="$WORK_DIR/userdata/userdata-root.img"
+          JSON="$WORK_DIR/userdata/userdata-root.json"
+          test -f "$IMG" && test -f "$JSON"
+          zstd -q --sparse -T0 -3 "$IMG" -o "$RUNNER_TEMP/userdata-root.img.zst"
+          # Portable BSD/GNU split: lowercase suffix, alphabetic part names (ud-part-aa, ...).
+          split -b 1536m -a 2 "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP/ud-part-"
+          ls -l "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-*
+          python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
+            --out "$RUNNER_TEMP/sealed" --cms-per-file \
+            --file "userdata-root.json=$JSON" \
+            --chunk-prefix "ud-part=" "$RUNNER_TEMP"/ud-part-* \
+            --chunk-stream userdata-root.img.zst \
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION"
+
+      - name: Upload sealed userdata
+        if: steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb375fc-macos27-userdata-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sealed/*
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Redacted text logs
+        id: logs
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          destination = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
+          destination.mkdir(parents=True, exist_ok=True)
+          work = os.environ.get('WORK_DIR', '')
+          sources = []
+          if work:
+              work = Path(work)
+              sources += sorted((work / 'logs').glob('*.log'))
+              sources += sorted((work / 'runtime').glob('*.log'))
+              sources += sorted((work / 'tree' / 'build').glob('*.log'))
+          written = 0
+          for source in sources:
+              if not source.is_file():
+                  continue
+              raw = source.read_bytes()
+              if b'\0' in raw:
+                  continue
+              text = raw.decode('utf-8', 'replace')
+              text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-[A-Za-z-]+)=[^\s"\']*',
+                            '***', text, flags=re.I)
+              name = source.name
+              if (destination / name).exists():
+                  name = f'{source.parent.name}-{name}'
+              (destination / name).write_text(text)
+              written += 1
+          print(f'redacted {written} text log(s)')
+          PY
+
+      - name: Upload redacted logs
+        if: always() && steps.logs.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb375fc-macos27-userdata-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/public-logs/*.log
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ steps.userdata.outcome }}
+          SEAL: ${{ steps.seal.outcome }}
+        run: |
+          {
+            echo "## TB375FC macOS 27.3 userdata: ${RESULT:-not-started}"
+            echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
+            echo "UniXNU: $FRAMEWORK_REVISION; standard macos-26 runner."
+            echo "Encrypted artifact: tb375fc-macos27-userdata-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
+            echo "No IPSW or plaintext userdata image is published; chunks are encrypted individually."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup proprietary and plaintext inputs
+        if: always()
+        run: |
+          rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/public-logs" \
+            device/.cache/firmware "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-*
+
+  firmware-bootimg:
+    if: inputs.job == 'firmware-bootimg' || inputs.job == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CLANG_BIN: /usr/bin/
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out UniXNU
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.framework_repository || 'UniXNU/UniXNU' }}
+          ref: ${{ inputs.framework_ref || env.FRAMEWORK_REVISION }}
+          path: UniXNU
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Check inputs
+        run: |
+          [ -f "device/configs/$DEFCONFIG" ] || { echo "::error::device/configs/$DEFCONFIG missing"; exit 1; }
+          for f in Platforms/Lenovo/tb375fcPkg/tb375fc.dsc Resources/Configs/tb375fc.toml \
+                   Resources/Scripts/mkbootimg.py BootShim/BootShim.S; do
+            [ -f "device/uefi-tb375fc/$f" ] || { echo "::error::device/uefi-tb375fc/$f missing"; exit 1; }
+          done
+          [ -f device/scripts/build-tb375fc-dtb.py ] || { echo "::error::dtb preflight script missing"; exit 1; }
+          if [ -z "${{ inputs.framework_ref }}" ]; then
+            test "$(cat device/ci/framework-revision)" = "$FRAMEWORK_REVISION" || { echo "::error::ci/framework-revision mismatch"; exit 1; }
+            test "$(git -C UniXNU rev-parse HEAD)" = "$FRAMEWORK_REVISION" || { echo "::error::UniXNU checkout is not the pinned commit"; exit 1; }
+          fi
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential uuid-dev device-tree-compiler \
+            clang lld llvm nasm iasl mtools python3-venv
+          clang --version | head -1
+          lld-link --version | head -1
+          which llvm-lib llvm-rc llvm-objcopy llvm-nm dtc
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Clone pinned Mu-Silicium and Mu_Basecore (open source, not vendored)
+        run: |
+          # The embedded device/uefi-tb375fc directory is a platform overlay, not a
+          # full Mu-Silicium checkout: clone the pinned base into $RUNNER_TEMP/uefi-tb375fc
+          # and overlay the embedded tree onto it in the next step.
+          UEFI_DIR="$RUNNER_TEMP/uefi-tb375fc"
+          EDK2_DIR="$RUNNER_TEMP/edk2-202511"
+          echo "UEFI_DIR=$UEFI_DIR" >> "$GITHUB_ENV"
+          echo "EDK2_DIR=$EDK2_DIR" >> "$GITHUB_ENV"
+          git clone --quiet --filter=blob:none https://github.com/Project-Silicium/Mu-Silicium.git "$UEFI_DIR"
+          git -C "$UEFI_DIR" checkout --quiet 964a886f3d1ad3f35137435b11287c8d6827437b
+          git -C "$UEFI_DIR" submodule update --init --depth 1 Common/Mu Common/Mu_OEM_Sample
+          git clone --quiet --filter=blob:none https://github.com/microsoft/mu_basecore.git "$EDK2_DIR"
+          git -C "$EDK2_DIR" checkout --quiet 7e2a44a7129856365a8d71eff83de38877b47e66
+          git -C "$EDK2_DIR" submodule update --init --depth 1 \
+            BaseTools/Source/C/BrotliCompress/brotli \
+            MdeModulePkg/Library/BrotliCustomDecompressLib/brotli \
+            MdePkg/Library/BaseFdtLib/libfdt \
+            MdePkg/Library/MipiSysTLib/mipisyst \
+            SecurityPkg/DeviceSecurity/SpdmLib/libspdm
+
+      - name: Overlay the embedded TB375FC platform package
+        run: |
+          cp -a device/uefi-tb375fc/Platforms/. "$UEFI_DIR/Platforms/"
+          cp -a device/uefi-tb375fc/Silicon/. "$UEFI_DIR/Silicon/"
+          cp -a device/uefi-tb375fc/Resources/. "$UEFI_DIR/Resources/"
+          cp -a device/uefi-tb375fc/BootShim/BootShim.S "$UEFI_DIR/BootShim/BootShim.S"
+          dtc -I dts -O dtb -i device/soc/mt6897/dts \
+            -o "$UEFI_DIR/Resources/DTBs/tb375fc.dtb" "$UEFI_DIR/Resources/DTBs/dts/tb375fc.dts"
+          ls -l "$UEFI_DIR/Resources/DTBs/tb375fc.dtb"
+
+      - name: Select profile
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_INPUT: ${{ inputs.os }}
+        run: |
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_INPUT"
+          python3 - "$GITHUB_ENV" "$OS_INPUT" <<'PY'
+          import os, sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          ctx = Context(parser().parse_args(['status', '-D', '../device', '--os', sys.argv[2]]))
+          with open(sys.argv[1], 'a') as out:
+              out.write(f"WORK_DIR={ctx.work}\n")
+              out.write(f"OS_DIR={ctx.work.parent.name}\n")
+          print(f"work dir: {ctx.work}")
+          PY
+
+      - name: Build UEFI firmware and Plan A boot image
+        id: firmware
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_INPUT: ${{ inputs.os }}
+        run: |
+          ./unixnu build firmware --os "$OS_INPUT" --uefi "$UEFI_DIR" --edk2 "$EDK2_DIR"
+          echo "$EDK2_DIR/BaseTools/Source/C/bin" >> "$GITHUB_PATH"
+          ./unixnu bootimg --os "$OS_INPUT" --uefi "$UEFI_DIR" --ramdisk none
+          FD="$UEFI_DIR/Build/tb375fcPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+          test -f "$FD"
+          test -f "$WORK_DIR/boot/boot.img"
+          ls -l "$FD" "$WORK_DIR/boot/boot.img" "$WORK_DIR/boot/boot.json"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Seal outputs (firmware, boot image)
+        id: seal
+        if: steps.firmware.outcome == 'success'
+        run: |
+          FD="$UEFI_DIR/Build/tb375fcPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+          python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
+            --out "$RUNNER_TEMP/sealed" \
+            --file "firmware/SILICIUM_UEFI.fd=$FD" \
+            --file "boot/boot.img=$WORK_DIR/boot/boot.img" \
+            --file "boot/boot.json=$WORK_DIR/boot/boot.json" \
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION" \
+            --meta "uefi_base=Mu-Silicium@964a886f+Mu_Basecore@7e2a44a"
+
+      - name: Upload sealed firmware outputs
+        if: steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb375fc-macos27-firmware-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sealed/*
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Redacted text logs
+        id: logs
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          destination = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
+          destination.mkdir(parents=True, exist_ok=True)
+          work = os.environ.get('WORK_DIR', '')
+          sources = []
+          if work:
+              work = Path(work)
+              sources += sorted((work / 'logs').glob('*.log'))
+              sources += sorted((work / 'tree' / 'build').glob('*.log'))
+          written = 0
+          for source in sources:
+              if not source.is_file():
+                  continue
+              raw = source.read_bytes()
+              if b'\0' in raw:
+                  continue
+              text = raw.decode('utf-8', 'replace')
+              text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-[A-Za-z-]+)=[^\s"\']*',
+                            '***', text, flags=re.I)
+              name = source.name
+              if (destination / name).exists():
+                  name = f'{source.parent.name}-{name}'
+              (destination / name).write_text(text)
+              written += 1
+          print(f'redacted {written} text log(s)')
+          PY
+
+      - name: Upload redacted logs
+        if: always() && steps.logs.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb375fc-macos27-firmware-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/public-logs/*.log
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ steps.firmware.outcome }}
+          SEAL: ${{ steps.seal.outcome }}
+        run: |
+          {
+            echo "## TB375FC UEFI firmware + Plan A boot.img: ${RESULT:-not-started}"
+            echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
+            echo "UniXNU: $FRAMEWORK_REVISION; embedded device/uefi-tb375fc overlay on Mu-Silicium 964a886f + Mu_Basecore 7e2a44a."
+            echo "Encrypted artifact: tb375fc-macos27-firmware-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
+            echo "Plan A boot.img carries BootShim + 8 MiB FD + device DTB (no payload ramdisk); Plan B needs payload.img from the kernel job."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup build trees
+        if: always()
+        run: |
+          rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/public-logs" \
+            "$RUNNER_TEMP/uefi-tb375fc" "$RUNNER_TEMP/edk2-202511" device/.cache/firmware

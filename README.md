@@ -1,161 +1,142 @@
-# UniXNU on Lenovo TB375FC
+# UniXNU for Lenovo TB375FC
 
-Experimental **MT6897 / MT8792 (Dimensity 8300 family)** device support for
-[UniXNU](https://github.com/UniXNU/UniXNU), targeting the iPadOS 27.0.1 / 24A446
-profile (xnu-12377, arm64e). This is **not a usable iPadOS distribution**.
+Device repository for porting [UniXNU](https://github.com/UniXNU/UniXNU) to the
+**Lenovo TB375FC** (Lenovo Xiaoxin Pad Pro 12.7 2025, MediaTek MT6897 / MT8792,
+8 GiB RAM, 256 GiB UFS, 2944x1840 120 Hz display).
+
+> Experimental, board-specific research port. It is not a usable macOS or
+> iPadOS distribution and nothing here is qualified for daily use or for
+> another device.
 
 ## Status
 
-- UEFI hands off to XNU on the physical TB375FC.
-- The kernel publishes its read-only UFS window and mounts a genuine 24A446
-  RestoreRamDisk APFS volume on the physical device (not the full OS volume).
-- Independent console/msgbuf tails and panic text have been recovered from UFS;
-  a watchdog restores the development device after a bounded experiment.
-- Owner-root authentication has passed physical positive and negative tests:
-  a valid signed root is accepted; a wrong signed UUID, a corrupted physical
-  block and a damaged RSA signature are rejected. Apple root-auth results are
-  not forged. See the source/kernel baseline below.
-- With unchanged same-build v2 Static/System trust-cache modules, the kernel
-  reports `launchd[1] exec process signature accepted`. This is **not proof of
-  EL0 execution, a running launchd, or a usable/full iPadOS system**.
-- Display, touch, keys and the other drivers still need porting on this route.
-  Earlier 16.5 experiments are a separate fallback, not this repository's status.
+- Baseline: UniXNU `main` at the commit pinned in `ci/framework-revision`
+  (`e839161d2405ef2fcb4bea26ba72e6203aabc1bf`).
+- Default OS profile: `macos-27.3-26C5035r` (arm64e, xnu-12377). The iPadOS
+  27.0.1 bring-up profile remains selectable with `--os ipados-27`.
+- Kernel, package and payload configuration for macOS 27.3 exists in
+  `board.toml` and `configs/tb375fc_macos_defconfig` (4 KiB pages). Booting the
+  macOS kernel, the Data seed and the payload onto hardware is not yet verified;
+  display, touch, storage, Wi-Fi and GPU support are incomplete.
+- `uefi-tb375fc/` is the TB375FC Mu-Silicium platform overlay (8 MiB FD at
+  `0x40000000`, BootShim, DisplayFix, Keypad, UniXNUDxe, DarwinBoot). CI
+  overlays it onto a pinned Mu-Silicium `964a886f` + Mu_Basecore `7e2a44a`
+  checkout to build `SILICIUM_UEFI.fd` and a Plan A `boot.img`.
+- The board currently configures the **Plan B-62m** payload window
+  (`[payload] size_mib = 62`, `[bootimg.image] ramdisk_max_bytes = 65011712`).
+  The macOS 27.3 `kernel.macho` is about 136 MiB, so the `kernel-seed-payload`
+  job cannot produce a payload inside 62 MiB: switch the macOS override to the
+  UEPL 192 MiB window (`size_mib = 192`, `ramdisk_max_bytes = 199229440`) or
+  reduce the payload before running that job.
 
-This repository contains device sources, patches, build automation and the
-embedded MT6897 SoC profile. It does not contain an IPSW, SDK, root filesystem,
-extracted Apple kexts, private key, device backup, or a ready-to-flash image.
+## Repository layout
 
-## Build
-
-Use the real Apple clang, not merely an LLVM build accepting the arm64e target.
-The XNU headers require the fourth `__ptrauth` qualifier argument and its
-`authenticates-null-values` semantics. No qualifier-stripping fallback is applied.
-
-The workflow pins UniXNU to `5dc00d201496a1e7a72d1f5db23f041eb94ace1c` and
-uses **Xcode 26.6 on the standard macos-26 GitHub-hosted runner**. It is manually
-dispatched; it does not run untrusted pull requests with credentials.
-
-For a local macOS build (after installing the host tools listed in the workflow):
-
-```sh
-git clone https://github.com/billyham07/UniXNU-tb375fc.git device
-git clone https://github.com/UniXNU/UniXNU.git framework
-git -C framework checkout "$(cat device/ci/framework-revision)"
-cd framework
-git apply ../device/patches/framework/prepare-xnu-source.patch
-export UNIXNU_DEVICE="$(cd ../device && pwd)"
-./unixnu defconfig bootstrap_defconfig
-./unixnu build kernel
-```
-
-Upstream source and firmware downloads are resolved by UniXNU's public source
-definitions and the device lock file. Users must independently obtain the
-necessary rights for proprietary inputs. See [NOTICE](NOTICE.md).
-
-## Public CI and operator-only artifacts
-
-Start **TB375FC macOS build** from the Actions tab or:
-
-```sh
-gh workflow run macos.yml -R billyham07/UniXNU-tb375fc
-```
-
-CI publishes only text logs and **recipient-encrypted** kernel output.
-It does not publish plaintext mixed kernels, firmware, SDKs, IPSW members or
-build caches. The checked-in certificate is public; its private key stays on
-the operator's build host and is never sent to GitHub. Encryption uses
-OpenSSL CMS AuthEnvelopedData, AES-256-GCM and RSA-OAEP-SHA256.
-
-After reviewing the source commit and successful run, the operator checks out
-that exact commit and receives the build into a **new directory**:
-
-```sh
-python3 ci/receive-build.py RUN_ID FULL_SOURCE_SHA NEW_OUTPUT_DIRECTORY \
-  --key /private/location/recipient.key
-```
-
-The receiver checks the run, commit, ciphertext, authenticated decryption,
-archive paths, encrypted build identity and file digests. It **never flashes
-a device**. Fork operators must replace `ci/recipient.pem` with their own public
-certificate and keep the matching private key off GitHub.
-
-The existing private build repository and its historical artifacts are not
-made public by this project.
-
-## Owner-verified read-only root
-
-The tested kernel is source `59f47a8b346ed8d62d030accb08d53dee1f16193`,
-[encrypted build 42588243189](https://github.com/billyham07/UniXNU-tb375fc/actions/runs/42588243189).
-Device records on 2026-11-09:
-
-| Record | Result |
+| Path | Purpose |
 | --- | --- |
-| `090705Z` | RSA/table verified, APFS mounted; Apple auth error 80 retained, mounted/selected device 1:2, read-only, owner accepted |
-| `091331Z` | Valid signature and image hashes but wrong signed UUID: owner rejected |
-| `091729Z` | One byte changed in physical block 0: integrity failure, no root publication; original fixture restored |
-| `092948Z` | Original v2 Static/System trust modules: process signature accepted, no panic recorded; EL0 not yet observed |
-| `094112Z` | One RSA signature byte changed: policy handoff rejected before publication |
+| `board.toml` | Board description, OS profiles and overrides, partitions, payload and runtime settings |
+| `configs/` | Kernel defconfigs (`tb375fc_macos_defconfig`, 4k variant, iPadOS bootstrap) |
+| `dts/`, `soc/mt6897/` | Board device tree and the embedded MT6897 SoC profile |
+| `package/` | Board kernel package: stubs, storage adapter and diagnostic recorder |
+| `patches/` | XNU patch series targeting this board |
+| `scripts/` | Device helpers (`build-tb375fc-*.py`, upstream `package.sh`) |
+| `uefi-tb375fc/` | Mu-Silicium platform overlay for TB375FC (license/notice included, no build output) |
+| `ci/` | CI helpers: framework pin, encrypted cache, CMS seal/unseal, public recipient certificate |
+| `.github/workflows/` | `macos27.yml` (manual build) and `porting-record.yml` |
+| `proprietary-files.txt` | Firmware inputs expected on the operator host (never committed) |
+| `porting.toml` | Machine-checked porting record |
 
-All five bounded rounds returned to Android and restored boot_a/misc. They use
-an isolated 232 MiB recovery fixture, not the production OS/SystemOS layout.
-Host checks additionally verified all 59392 original blocks and ten actual
-C/RSA positive/negative cases. Neither compilation nor these checks establish
-full-system or UI support.
+## Building
 
-`tbroot=1` requires a complete `RootPolicies` firmware handoff. The immutable
-copy is authenticated with the compiled owner public key before publication;
-every 4 KiB read is verified before returning data. One integrity failure
-latches the adapter closed. Root acceptance requires the actual mounted BSD
-device to equal the selected root device, exactly one read-only IOMedia,
-its real APFS UUID and a provider chain reaching this verified adapter.
-Missing policies and header-only policies cannot authorize storage.
-
-The owner signing key is **separate from the CI artifact encryption key**.
-Operators using another key must replace `package/root-key/owner-public.pem`
-and rebuild; keep the private key and firmware-derived policy on the operator
-host. Never put either in CI. Using the pinned framework after fetching its
-VerifiedRoot component:
+Requirements: UniXNU `main` (or newer) checked out next to this repository, a
+macOS host with **Xcode 26.6** (real Apple clang; the arm64e kernel headers
+need the four-argument `__ptrauth` qualifier), and the host tools listed in
+`.github/workflows/macos27.yml`.
 
 ```sh
-python3 kits/VerifiedRoot/tools/manifest.py \
-  --image "$ROOT_APFS" --private-key "$OWNER_PRIVATE_KEY" \
-  --public-key "$UNIXNU_DEVICE/package/root-key/owner-public.pem" \
-  --volume-uuid "$ACTUAL_APFS_UUID" --generation 1 \
-  --output "$PRIVATE_POLICY_DIR"
-python3 - "$PRIVATE_POLICY_DIR" <<'PY'
-from pathlib import Path
-import struct, sys
-p = Path(sys.argv[1])
-b = (p / 'manifest.bin').read_bytes()
-(p / 'root-policies.bin').write_bytes(
-    struct.pack('<8sQQQQQ', b'VROOTB01', 1, 1, 48 + len(b), 48, len(b)) + b)
-PY
+git clone https://github.com/UniXNU/UniXNU.git UniXNU
+git -C UniXNU checkout "$(cat UniXNU-tb375fc/ci/framework-revision)"
+cd UniXNU
+./unixnu defconfig tb375fc_macos_defconfig -D ../UniXNU-tb375fc --os macos-27
+./unixnu fetch --os macos-27
+./unixnu build kernel payload --os macos-27 --init-data \
+  --unique-chip-id <8-hex-digit-platform-seed>
+./unixnu build userdata --os macos-27
 ```
 
-Set `root_policies` in the isolated board's existing `[payload]` table to that
-private bundle path, and its root-match UUID to the real APFS volume UUID.
-`tbroot_lba`/`tbroot_blocks` must describe the provisioned read-only window and
-match the signed image size. The compiled minimum generation is 1; no RPMB or
-persistent anti-rollback mechanism is claimed. This is an independent owner
-chain, not Apple personalization or a hardware secure-boot claim.
+`--init-data` creates the first-install Data seed and needs `sudo -n` (or root)
+for `scripts/make-macos-data-seed.py`. Keep the generated `runtime/data.dbr`
+seed: it is the installation identity and is bound into the kernel by
+`runtime.bind_seed()`. Set `UNIXNU_LAB_PASSWORD` (and optionally
+`UNIXNU_LAB_USER`) for the local administrator account created in the seed.
+Copy `local.toml.example` to the ignored `local.toml` for local module
+overrides, and use `unixnu.local.toml` in the UniXNU checkout for local IPSW or
+UEFI paths. `scripts/package.sh` is the fixed upstream packaging entry point;
+do not edit it.
 
-Use original, pinned trust-cache inputs for execution policy; do not disable
-AMFI or re-sign binaries to conceal a failure. The original recovery trust
-cache is v1 and the current DarwinBoot loader accepts v2 only. The reported
-signature-progress test used the two **unchanged original v2** Static/System
-modules after checking their same-build BuildManifest digests, not a converted
-recovery cache or owner-added hashes.
+## CI
 
-## Hardware safety
+`.github/workflows/macos27.yml` runs only on manual `workflow_dispatch` and has
+three independent jobs:
 
-This is a board-specific research port. Its UFS constants refer to one device's
-verified partition layout; they are not a generic MT6897 storage map. The
-recorder writes only its two reserved diagnostic slots, and the experimental
-root adapter is read-only and bounds its window. Do not flash a generic or
-unreviewed build on another device. Back up and verify your own recovery path.
+- `kernel-seed-payload` (`macos-26`): builds `kernel.macho`, `payload.img` and
+  `data.dbr` (`./unixnu build kernel payload --os macos-27 --init-data`).
+- `userdata` (`macos-26`): builds `userdata-root.img`, compresses it
+  (`zstd --sparse`), splits it into 1536 MiB chunks and encrypts each chunk
+  separately.
+- `firmware-bootimg` (`ubuntu-24.04`): clones pinned Mu-Silicium `964a886f`
+  and Mu_Basecore `7e2a44a`, overlays the embedded `uefi-tb375fc/` platform
+  package, builds `SILICIUM_UEFI.fd` with `./unixnu build firmware --uefi
+  "$UEFI_DIR"` and packs a Plan A `boot.img` (no payload ramdisk) with
+  `./unixnu bootimg --uefi "$UEFI_DIR" --ramdisk none`.
+
+Required repository secrets:
+
+| Secret | Use |
+| --- | --- |
+| `UNIXNU_UNIQUE_CHIP_ID` | 8 hex digit platform seed baked into the ADT/payload |
+| `UNIXNU_LAB_PASSWORD` | Local administrator password in the Data seed (the workflow fails if unset) |
+| `KERNEL_CACHE_KEY` | Optional; encrypts the Actions cache (XNU objects and Data seed) |
+
+Every artifact containing build output is encrypted with OpenSSL CMS
+(AES-256-GCM, RSA-OAEP-SHA256) to `ci/recipient.pem`; ciphertexts and redacted
+text logs are kept for 1 and 7 days respectively. Only the operator holds the
+matching private key off GitHub. Plaintext kernels, payloads, seeds, IPSW
+members and firmware are never uploaded, and the cache is encrypted with
+`ci/cache-crypt.sh`.
+
+On the operator host, verify and decrypt a downloaded artifact into a new
+directory:
+
+```sh
+python3 ci/unseal.py --help   # full verification rules and manual OpenSSL commands
+python3 ci/unseal.py --dir downloaded/ --out unsealed/ \
+  --key /path/to/recipient.key --repo OWNER/UniXNU-tb375fc \
+  --commit <full-reviewed-sha> --run <run-id> --attempt <attempt>
+```
+
+Delete the public artifacts after downloading (`gh run delete <run-id>`).
+`ci/unseal.py` verifies the certificate hash, run identity, ciphertext and
+plaintext digests; for the userdata artifact it concatenates the chunks into
+`userdata-root.img.zst`. It never flashes or writes a device partition.
+
+A Plan B `boot.img` carrying `payload.img` is assembled on the operator host
+after unsealing the kernel job outputs, using the same overlayed UEFI checkout:
+
+```sh
+./unixnu bootimg --os macos-27 --uefi /path/to/uefi-tb375fc \
+  --dtb <tree>/build/tb375fc/tb375fc.dtb --ramdisk <payload.img>
+```
+
+## Safety
+
+- Flashing, unlocking and partitioning are operator actions outside CI; back
+  up and verify a rescue path first.
+- Do not put Apple binaries, IPSWs, kernelcaches, firmware blobs, device-unique
+  identifiers, Data seeds or private keys in this repository.
+- Keep the kernel command line below 1000 bytes.
 
 ## License and attribution
 
-TB375FC additions use **BSD-2-Clause-Patent** unless otherwise marked. Preserve
-upstream notices and the licenses of the source files targeted by patches.
-See [LICENSE](LICENSE), [NOTICE](NOTICE.md) and the pinned source definitions.
+TB375FC additions are **BSD-2-Clause-Patent** unless otherwise marked.
+Upstream notices and the licenses of patched files remain in force. See
+[LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
