@@ -22,9 +22,11 @@
 
     0x40000000  FD_BASE, from Resources/Configs/tb375fc.toml [uefi_fd].base
     0x40000150  FD_SIZE 8 MiB, so the firmware volume ends at 0x40800000
-    0x40800150  payload FAT volume (Plan B), 62 MiB, reserved
-    0x44601000  UEFI stack, 0x40000 (PcdCPUCoresStackBase)
-    0x44641000  DXE heap, up to the LK DTB reservation at 0x47c80000
+    0x40800150  payload transport volume, up to 72 MiB reserved: a raw FAT
+                volume (Plan B) or a UEPL-LZMA container decoded by
+                Tb375fcRamDisk into the 256 MiB window at 0xC0000000
+    0x45001000  UEFI stack, 0x40000 (PcdCPUCoresStackBase)
+    0x45041000  DXE heap, up to the LK DTB reservation at 0x47c80000
 
   E1 proves the window is free: inside "40000000-4807ffff : System RAM" the
   only reserved runs start at 0x47c80000.
@@ -45,17 +47,19 @@
 #define TB375FC_FD_AREA_END        0x47C00000ULL
 #define TB375FC_STACK_SIZE         0x00040000ULL
 //
-// Plan B: the payload FAT volume rides behind the firmware volume inside the
-// boot image kernel stream (ci/make-bootimg-fd-payload.sh), so LK puts it at
-// FD_BASE + sizeof(BootShim) + FD_SIZE = 0x40000000 + 0x150 + 0x00800000.
-// 62 MiB from there ends at 0x44600150; the UEFI stack moves above it
-// (PcdCPUCoresStackBase in tb375fc.dsc) so neither the stack nor the heap can
-// overwrite the volume before UniXNU reads unixnu.toml.
+// Payload transport: the payload rides behind the firmware volume inside the
+// boot image kernel stream, so LK puts it at FD_BASE + sizeof(BootShim) +
+// FD_SIZE = 0x40000000 + 0x150 + 0x00800000 = 0x40800150.  The transport
+// window is 72 MiB (enough for a UEPL-LZMA container of the 256 MiB macOS
+// payload; the 64 MiB boot_a partition is the tighter limit in practice) and
+// ends at 0x45000150.  The UEFI stack moves above it (PcdCPUCoresStackBase in
+// tb375fc.dsc) so neither the stack nor the heap can overwrite the volume
+// before UniXNU reads unixnu.toml.
 //
 #define TB375FC_PAYLOAD_BASE       0x40800150ULL
 #define TB375FC_PAYLOAD_RESERVED   0x40800000ULL
-#define TB375FC_PAYLOAD_SIZE       0x03E00000ULL
-#define TB375FC_PAYLOAD_END        0x44601000ULL
+#define TB375FC_PAYLOAD_SIZE       0x04800000ULL
+#define TB375FC_PAYLOAD_END        0x45001000ULL
 
 STATIC
 EFI_MEMORY_REGION_DESCRIPTOR
@@ -79,9 +83,9 @@ gMemoryDescriptor[] = {
   // sort step needs. Their real extent is FD_BASE .. 0x47c00000, whatever the
   // configured FD size is.
   {"UEFI FD",            0x40000000, 0x00800000, AddMem, SYS_MEM, SYS_MEM_CAP, BsCode, WRITE_BACK},    // FD_BASE / FD_SIZE
-  {"Payload",            0x40800000, 0x03E01000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},    // payload FAT volume, 0x40800150..0x44600150
-  {"UEFI Stack",         0x44601000, 0x00040000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},    // PcdCPUCoresStackBase
-  {"DXE Heap",           0x44641000, 0x035BF000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK},    // stack end .. 0x47c00000
+  {"Payload",            0x40800000, 0x04801000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},    // payload transport, 0x40800150..0x45000150 (72 MiB)
+  {"UEFI Stack",         0x45001000, 0x00040000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},    // PcdCPUCoresStackBase
+  {"DXE Heap",           0x45041000, 0x02BBF000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK},    // stack end .. 0x47c00000
   {"DDR Kernel Tail",    0x47C00000, 0x00080000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN}, // 0x47c00000-0x47c7ffff
   // LK DTB + tags. E3: dtb_addr 0x47c80000, dt payload 411812 bytes.
   // E1: "47c80000-47d15fff : reserved". The entry spans the whole 4 MiB LK
@@ -123,8 +127,8 @@ gMemoryDescriptor[] = {
   {"SSPM MET Res",       0x9F06F000, 0x00F90000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},    // mblock-46/41/21
   {"DDR Free 13",        0x9FFFF000, 0x1EB01000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN}, // 0x9ffff000-0xbeafffff
   {"VCP SCP ATF",        0xBEB00000, 0x01500000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},    // mblock-29/30/11
-  {"UEPL Ramdisk 192M",  0xC0000000, 0x0C000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN}, // 0xc0000000-0xcbffffff (192 MiB macOS 27.3 FAT32 UEPL)
-  {"DDR Free 14",        0xCC000000, 0x2C000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN}, // 0xcc000000-0xf7ffffff
+  {"UEPL Ramdisk 256M",  0xC0000000, 0x10000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN}, // 0xc0000000-0xcfffffff (256 MiB UEPL payload FAT destination)
+  {"DDR Free 14",        0xD0000000, 0x28000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN}, // 0xd0000000-0xf7ffffff
   {"ADSP Shared",        0xF8000000, 0x00530000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},    // mblock-42-adsp_shared_reserved
   {"DDR Free 15",        0xF8530000, 0x032D0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN}, // 0xf8530000-0xfb7fffff
   {"DFD SoC Dump",       0xFB800000, 0x00300000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK},    // mblock-28-platform-debug_dfdsoc_dump
@@ -200,8 +204,8 @@ GetMemoryMap (
   ASSERT (FdBase == TB375FC_FD_BASE);
   ASSERT (FdEnd > FdBase);
   //
-  // Plan B: the stack no longer sits on the FD end, it sits above the payload
-  // volume that the boot image carries behind the FD.
+  // The stack no longer sits on the FD end, it sits above the payload
+  // transport window that the boot image carries behind the FD.
   //
   ASSERT (FdEnd <= TB375FC_PAYLOAD_RESERVED);
   ASSERT (StackBase == TB375FC_PAYLOAD_END);

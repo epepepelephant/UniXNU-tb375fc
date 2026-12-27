@@ -19,8 +19,9 @@ APRIORI DXE {
 
   #
   # The payload block device must exist before PartitionDxe and Fat start.
-  # Tb375fcRamDisk publishes the payload FAT volume at 0x40800150 (Plan B,
-  # 62 MiB window) or 0xC0000000 (UEPL, 192 MiB window): the SEC entry-argument
+  # Tb375fcRamDisk reads the transport at 0x40800150 (raw Plan B FAT or a
+  # UEPL-LZMA container) and decodes the latter into the 256 MiB window at
+  # 0xC0000000: the SEC entry-argument
   # HOB that UniXNURamDiskDxe needs is never built on MT6897, and APRIORI
   # ordering puts this slot ahead of every ordinary DXE driver, so the
   # publisher has to be ours.

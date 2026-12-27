@@ -11,17 +11,25 @@
 
   What is published
   -----------------
-  Two fixed addresses are probed (Plan B first, then UEPL):
+  The payload is either a raw FAT volume, or a compressed "UEPL" container
+  (LZMA_ALONE stream, otti83 uefipl.h layout) placed behind the firmware volume:
 
       0x40000000  firmware volume, 8 MiB (LK kernel_addr / FD_BASE)
-      0x40800150  Plan B payload FAT volume, 62 MiB (appended behind the FD;
-                  reserved window 0x40800000..0x44601000 in MemoryMapLib.c)
-      0xC0000000  UEPL payload FAT volume, up to 192 MiB (macos27 macOS 27.3
-                  route; reserved window 0xC0000000..0xCBFFFFFF)
+      0x40800150  Plan B transport area inside the reserved window
+                  0x40800000..0x45001000 (MemoryMapLib.c):
+                    - raw FAT volume labelled TB375FC, or
+                    - UEPL container {magic, flags, size, dest=0xC0000000,
+                      sha256, crc32, data_off=0x1000, csize, ccrc32} + LZMA
+                      stream, decoded here into 0xC0000000
+      0xC0000000  UEPL payload FAT volume destination, up to 256 MiB
+                  (MemoryMapLib.c reserves 0xC0000000..0xCFFFFFFF so neither
+                  the UEFI stack nor the DXE heap can overwrite it)
 
-  The volume is therefore not searched for: both addresses are fixed build
-  products, and MemoryMapLib.c reserves both windows so neither the UEFI stack
-  nor the DXE heap can overwrite them.
+  The volume is therefore not searched for: the addresses are fixed build
+  products.  The LZMA decode keeps the transported bytes inside the 64 MiB
+  boot_a partition: the 136 MiB macOS 27.3 kernel.macho plus the Data seed
+  compress to well under the transport window, while the decoded FAT keeps its
+  full logical size at 0xC0000000.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -35,6 +43,8 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
 
+#include "Lzma/LzmaDec.h"
+
 //
 // gEfiEventExitBootServicesGuid (27ABF055-B1B8-4C26-8048-748F37BAA2BD).
 // Declared in MdePkg/Include/Guid/EventGroup.h, but the definition lives in a
@@ -45,10 +55,44 @@ STATIC CONST EFI_GUID  mExitBootServicesGuid = {
   0x27ABF055, 0xB1B8, 0x4C26, { 0x80, 0x48, 0x74, 0x8F, 0x37, 0xBA, 0xA2, 0xBD }
 };
 
-#define TB375FC_PLANB_BASE     0x40800150ULL   /* Plan B: FAT volume appended directly behind FD */
-#define TB375FC_RAMDISK_BASE   0xC0000000ULL   /* 192 MiB UEPL payload destination in DDR Free 14 */
-#define TB375FC_BLOCK_SIZE     512U
-#define TB375FC_LABEL          "TB375FC"
+#define TB375FC_PLANB_BASE        0x40800150ULL   /* transport area appended directly behind the FD */
+#define TB375FC_RAMDISK_BASE      0xC0000000ULL   /* 256 MiB UEPL payload destination in DDR Free 14 */
+#define TB375FC_BLOCK_SIZE        512U
+#define TB375FC_LABEL             "TB375FC"
+
+//
+// UEPL container (otti83 uefipl.h v3 layout): 80-byte header in its own 4 KiB
+// block, then the LZMA_ALONE stream.  Produced by ci/make-bootimg-uepl.py.
+//
+#define TB375FC_UEPL_MAGIC          0x4C504555U   /* "UEPL" */
+#define TB375FC_UEPL_FLAG_CRC32     0x00000001U
+#define TB375FC_UEPL_FLAG_LZMA      0x00000002U
+#define TB375FC_UEPL_FLAGS          (TB375FC_UEPL_FLAG_CRC32 | TB375FC_UEPL_FLAG_LZMA)
+#define TB375FC_UEPL_DATA_OFF       0x00001000U
+#define TB375FC_UEPL_LZMA_HEADER    13U           /* 5-byte props + 8-byte size */
+#define TB375FC_UEPL_MAX_FAT        0x10000000ULL /* 256 MiB destination window */
+
+//
+// Transport window behind the FD: 0x40800150 up to the UEFI stack at
+// 0x45001000 (MemoryMapLib.c TB375FC_PAYLOAD_END, tb375fc.dsc
+// PcdCPUCoresStackBase).  The 64 MiB boot_a limit is tighter in practice.
+//
+#define TB375FC_UEPL_CONTAINER_MAX  (0x45001000ULL - TB375FC_PLANB_BASE)
+
+typedef struct {
+  UINT32  Magic;
+  UINT32  Flags;
+  UINT64  Size;              /* uncompressed FAT size in bytes */
+  UINT64  Dest;              /* must be 0xC0000000 */
+  UINT8   Sha256[32];        /* of the FAT; record only */
+  UINT32  Crc32;             /* zlib CRC-32 of the FAT */
+  UINT32  DataOffset;        /* 0x1000 */
+  UINT64  CompressedSize;    /* LZMA_ALONE stream bytes */
+  UINT32  CompressedCrc32;   /* zlib CRC-32 of the stream */
+  UINT32  Reserved;
+} TB375FC_UEPL_HEADER;
+
+STATIC_ASSERT (sizeof (TB375FC_UEPL_HEADER) == 80, "UEPL header layout is 80 bytes");
 
 //
 // Bring-up beacon. This board has no reachable UART while the firmware runs
@@ -337,6 +381,130 @@ Tb375fcExitBootBeacon (
   gBS->Stall (300000);
 }
 
+//
+// LZMA SDK allocator for the probability tables: the decoder only needs the
+// probability array (a few KiB); the dictionary is the destination buffer
+// itself.  A static buffer keeps this early DXE driver free of pool pressure.
+//
+STATIC UINT8  mUeplLzmaScratch[64 * 1024];
+STATIC UINTN  mUeplLzmaUsed;
+
+STATIC
+VOID *
+EFIAPI
+UeplLzmaAlloc (
+  IN ISzAllocPtr  P,
+  IN size_t       Size
+  )
+{
+  VOID  *Result;
+
+  (VOID)P;
+  if (Size > sizeof (mUeplLzmaScratch) - mUeplLzmaUsed) {
+    return NULL;
+  }
+
+  Result       = &mUeplLzmaScratch[mUeplLzmaUsed];
+  mUeplLzmaUsed += Size;
+  return Result;
+}
+
+STATIC
+VOID
+EFIAPI
+UeplLzmaFree (
+  IN ISzAllocPtr  P,
+  IN VOID         *Address
+  )
+{
+  (VOID)P;
+  (VOID)Address;
+}
+
+/**
+  Validate and decode the UEPL container at TB375FC_PLANB_BASE into
+  TB375FC_RAMDISK_BASE (0xC0000000).
+
+  @retval EFI_SUCCESS            The container decoded and passed its CRC-32.
+  @retval EFI_INVALID_PARAMETER  A header field is out of range.
+  @retval EFI_CRC_ERROR          A CRC-32 (stream or FAT) differs.
+  @retval EFI_COMPROMISED_DATA   The LZMA stream did not decode to the stated size.
+**/
+STATIC
+EFI_STATUS
+EFIAPI
+DecodeUeplContainer (
+  VOID
+  )
+{
+  CONST TB375FC_UEPL_HEADER  *Header;
+  CONST UINT8                *Source;
+  UINT8                      *Destination;
+  SizeT                      SourceLength;
+  SizeT                      DestinationLength;
+  ELzmaStatus                LzmaStatus;
+  SRes                       LzmaResult;
+  ISzAlloc                   Alloc;
+  UINT32                     HeaderSize;
+  UINT64                     FatSize;
+
+  Header = (CONST TB375FC_UEPL_HEADER *)(UINTN)TB375FC_PLANB_BASE;
+  if (Header->Magic != TB375FC_UEPL_MAGIC) {
+    return EFI_NOT_FOUND;
+  }
+
+  if ((Header->Flags != TB375FC_UEPL_FLAGS) ||
+      (Header->DataOffset != TB375FC_UEPL_DATA_OFF) ||
+      (Header->Dest != TB375FC_RAMDISK_BASE) ||
+      (Header->Size == 0) ||
+      ((Header->Size % TB375FC_BLOCK_SIZE) != 0) ||
+      (Header->Size > TB375FC_UEPL_MAX_FAT) ||
+      (Header->CompressedSize <= TB375FC_UEPL_LZMA_HEADER) ||
+      (Header->CompressedSize > TB375FC_UEPL_CONTAINER_MAX - TB375FC_UEPL_DATA_OFF)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  Source = (CONST UINT8 *)(UINTN)(TB375FC_PLANB_BASE + TB375FC_UEPL_DATA_OFF);
+  if (CalculateCrc32 ((VOID *)Source, (UINTN)Header->CompressedSize) != Header->CompressedCrc32) {
+    return EFI_CRC_ERROR;
+  }
+
+  Destination       = (UINT8 *)(UINTN)TB375FC_RAMDISK_BASE;
+  DestinationLength = (SizeT)Header->Size;
+  SourceLength      = (SizeT)Header->CompressedSize - TB375FC_UEPL_LZMA_HEADER;
+
+  mUeplLzmaUsed = 0;
+  Alloc.Alloc   = UeplLzmaAlloc;
+  Alloc.Free    = UeplLzmaFree;
+  LzmaResult    = LzmaDecode (
+                    Destination,
+                    &DestinationLength,
+                    Source + TB375FC_UEPL_LZMA_HEADER,
+                    &SourceLength,
+                    Source,
+                    5,
+                    LZMA_FINISH_END,
+                    &LzmaStatus,
+                    &Alloc
+                    );
+  if ((LzmaResult != SZ_OK) || (DestinationLength != (SizeT)Header->Size)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  if (CalculateCrc32 (Destination, (UINTN)Header->Size) != Header->Crc32) {
+    return EFI_CRC_ERROR;
+  }
+
+  if (!IsPayloadFat ((UINTN)Destination, &FatSize) || (FatSize > Header->Size)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  HeaderSize = (UINT32)Header->Size;
+  DEBUG ((DEBUG_ERROR, "TB375FC: UEPL-LZMA 0x%lx decoded %u bytes (FAT %lu bytes)\n",
+          TB375FC_PLANB_BASE, HeaderSize, FatSize));
+  return EFI_SUCCESS;
+}
+
 /**
   Locate the payload FAT volume and publish it.
 
@@ -378,6 +546,24 @@ Tb375fcRamDiskEntry (
                   &Beacon
                   );
   DEBUG ((DEBUG_ERROR, "TB375FC: exit-boot beacon -> %r\n", Status));
+
+  //
+  // Transport first: a UEPL-LZMA container behind the FD is decoded into the
+  // 256 MiB window at 0xC0000000 before the FAT is published.
+  //
+  if (*(CONST UINT32 *)(UINTN)TB375FC_PLANB_BASE == TB375FC_UEPL_MAGIC) {
+    Status = DecodeUeplContainer ();
+    if (!EFI_ERROR (Status)) {
+      if (IsPayloadFat ((UINTN)TB375FC_RAMDISK_BASE, &Size)) {
+        DEBUG ((DEBUG_ERROR, "TB375FC: UEPL-LZMA payload FAT volume at 0x%lx (%lu bytes)\n", TB375FC_RAMDISK_BASE, Size));
+        return Publish (TB375FC_RAMDISK_BASE, Size);
+      }
+
+      DEBUG ((DEBUG_ERROR, "TB375FC: decoded UEPL payload at 0x%lx has no TB375FC FAT volume\n", TB375FC_RAMDISK_BASE));
+    } else {
+      DEBUG ((DEBUG_ERROR, "TB375FC: UEPL container at 0x%lx rejected: %r\n", TB375FC_PLANB_BASE, Status));
+    }
+  }
 
   if (IsPayloadFat ((UINTN)TB375FC_PLANB_BASE, &Size)) {
     DEBUG ((DEBUG_ERROR, "TB375FC: Plan B payload FAT volume at 0x%lx (%lu bytes)\n", TB375FC_PLANB_BASE, Size));

@@ -85,20 +85,26 @@ DEVICE_MODEL = "TB375FC"
 [bootimg]
 # Built by the firmware preflight above.
 dtb = "build/tb375fc/tb375fc.dtb"
+# boot_a is 64 MiB: ci/make-bootimg-uepl.py refuses a larger image.
+max_image_bytes = 67108864
 
 [bootimg.image]
 header_version = 4
+# The kernel job's ci/make-bootimg-uepl.py packs BootShim + the 8 MiB FD + a
+# UEPL-LZMA container of payload.img behind the FD (0x40800150). Tb375fcRamDisk
+# decodes the container into the 256 MiB window at 0xC0000000. ramdisk_max_bytes
+# is that transport window (72 MiB, ending below the UEFI stack at 0x45001000:
+# 0x4800000); the 64 MiB boot_a limit above is the tighter bound in practice.
+# embed_ramdisk_in_kernel/ramdisk_compression remain as the framework bootimg
+# hints for this board's in-kernel payload transport.
 embed_ramdisk_in_kernel = true
 ramdisk_compression = "uefi-chunks"
-# Plan B-62m: the embedded payload must fit the 62 MiB window behind
-# BootShim + the 8 MiB FD (0x40800150..0x44601000). Switch to the UEPL
-# 192 MiB window (0xC0000000) together with [payload] size_mib if a payload
-# grows beyond this limit.
-ramdisk_max_bytes = 65011712
+ramdisk_max_bytes = 75497472
 
 [payload]
 volume = "TB375FC"
-# Plan B-62m payload window behind BootShim + 8 MiB FD (0x40800150..0x44601000).
+# Base (iPadOS) raw Plan B-62m payload window behind BootShim + 8 MiB FD.
+# The macOS override below uses the 256 MiB UEPL window at 0xC0000000.
 size_mib = 62
 loader = "firmware"
 title = "UniXNU"
@@ -178,8 +184,11 @@ include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot",
            "GopFramebuffer", "VerifiedRoot", "RamBlock", "AppleKeyStoreState"]
 
 [os_overrides."macos-27.3-26C5035r".payload]
-# Plan B-62m window; see [bootimg.image] if the macOS payload needs the UEPL 192 MiB route.
-size_mib = 62
+# macOS 27.3 payload: kernel.macho ~136 MiB + Data seed. It cannot fit the
+# 62 MiB raw Plan B window, so it uses the 256 MiB UEPL destination window at
+# 0xC0000000 (MemoryMapLib.c "UEPL Ramdisk 256M"); the container is LZMA
+# compressed into the 72 MiB transport window behind the FD.
+size_mib = 256
 kernel_args = ["-v", "serial=3", "debug=0x14e", "use_contiguous_hint=0", "vc-text=1",
                "apfs-boot-shim=1", "aks=1", "aks-sls=3", "aks-data-identity=2"]
 

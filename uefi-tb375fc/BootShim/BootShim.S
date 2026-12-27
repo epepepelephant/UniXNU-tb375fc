@@ -45,14 +45,15 @@ _Head:
   b     _Start
 
   /*
-    Staging area for the relocated copy loop. Plan B packs the payload FAT
-    volume directly behind the firmware volume, so the room the old formula
-    used (FD end + 0x70000) now holds payload bytes and must not be written.
-    This address sits above the payload (0x44600150) and below the LK DTB
-    reservation at 0x47c80000, inside the region MemoryMapLib.c declares as
-    the DXE heap - which is not in use yet when the shim runs.
+    Staging area for the relocated copy loop. The payload transport (raw FAT
+    or UEPL-LZMA container) sits directly behind the firmware volume, so the
+    room the old formula used (FD end + 0x70000) holds payload bytes and must
+    not be written. This address sits above the 72 MiB transport window
+    (0x45000150), the UEFI stack (0x45001000) and the DXE heap entry, and
+    below the LK DTB reservation at 0x47c80000 - the DXE heap is not in use
+    yet when the shim runs.
   */
-.equ STAGE_ADDR, 0x44700000
+.equ STAGE_ADDR, 0x47B00000
 
 #if REQUIRES_KERNEL_HEADER == 1
   /*

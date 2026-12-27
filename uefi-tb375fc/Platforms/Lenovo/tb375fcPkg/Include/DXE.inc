@@ -41,11 +41,11 @@
   # Block stack for the UniXNU payload volume:
   #   Tb375fcRamDisk -> DiskIoDxe -> PartitionDxe -> Fat -> SimpleFileSystem
   #
-  # Tb375fcRamDisk publishes the payload FAT volume at fixed addresses: Plan B
-  # appends it behind the FD at 0x40800150 (62 MiB window 0x40800000..0x44601000,
-  # matching BootShim/MemoryMapLib/stack), or the UEPL route unpacks it into the
-  # 192 MiB reserved window at 0xC0000000. The SEC entry-argument HOB that
-  # UniXNURamDiskDxe depends on is never built on MT6897
+  # Tb375fcRamDisk publishes the payload FAT volume at a fixed address: the
+  # transport behind the FD at 0x40800150 is either a raw FAT volume (62 MiB
+  # Plan B, reserved window 0x40800000..0x45001000) or a UEPL-LZMA container
+  # that the driver decodes into the 256 MiB reserved window at 0xC0000000.
+  # The SEC entry-argument HOB that UniXNURamDiskDxe depends on is never built on MT6897
   # (Sec/AArch64/ModuleEntryPoint.S overwrites x0), and an HOB rebuilt later
   # cannot help because UniXNURamDiskDxe is an APRIORI module that runs before
   # every ordinary DXE driver.

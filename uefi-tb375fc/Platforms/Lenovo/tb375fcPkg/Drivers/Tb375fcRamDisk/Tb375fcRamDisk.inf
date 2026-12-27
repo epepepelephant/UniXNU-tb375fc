@@ -1,9 +1,10 @@
 ## @file
 #  TB375FC payload-window block device.
 #
-#  Publishes the fixed boot-image ramdisk window (0x66F00000, 62 MiB) so the FAT
-#  driver can expose the UniXNU payload volume without the SEC entry-argument
-#  HOB that MT6897 never builds.
+#  Publishes the payload FAT volume behind the FD (raw Plan B or a UEPL-LZMA
+#  container decoded into the 256 MiB window at 0xC0000000) so the FAT driver
+#  can expose the UniXNU payload volume without the SEC entry-argument HOB that
+#  MT6897 never builds.
 #
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
 ##
@@ -18,6 +19,12 @@
 
 [Sources]
   Tb375fcRamDisk.c
+  Lzma/LzmaDec.c
+  Lzma/LzmaDec.h
+  Lzma/7zTypes.h
+  Lzma/Compiler.h
+  Lzma/Precomp.h
+  Lzma/UefiLzma.h
 
 [Packages]
   MdePkg/MdePkg.dec

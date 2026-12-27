@@ -115,15 +115,17 @@
   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x40000000
 
   #
-  # UEFI stack: above the payload FAT volume that Plan B packs behind the FD
+  # UEFI stack: above the payload transport window that rides behind the FD
   # inside the boot image kernel stream. LK decompresses that stream to
   # 0x40000000, so the payload starts at 0x40000000 + sizeof(BootShim) 0x150 +
-  # [uefi_fd].size 0x00800000 = 0x40800150 and its 62 MiB end at 0x44600150.
-  # MemoryMapLib.c reserves exactly that window and asserts this PCD is its
-  # 4 KiB-aligned end, so the payload size, this PCD and
-  # Resources/Configs/tb375fc.toml must always change together.
+  # [uefi_fd].size 0x00800000 = 0x40800150; the reserved transport window is
+  # 72 MiB, ending at 0x45000150 (a UEPL-LZMA container is decoded by
+  # Tb375fcRamDisk into the 256 MiB window at 0xC0000000). MemoryMapLib.c
+  # reserves exactly that window and asserts this PCD is its 4 KiB-aligned end,
+  # so the transport size, this PCD and Resources/Configs/tb375fc.toml must
+  # always change together.
   #
-  gArmPlatformTokenSpaceGuid.PcdCPUCoresStackBase|0x44601000
+  gArmPlatformTokenSpaceGuid.PcdCPUCoresStackBase|0x45001000
   gArmPlatformTokenSpaceGuid.PcdCPUCorePrimaryStackSize|0x40000
 
   #
@@ -347,6 +349,8 @@
   #
   UniXNUPkg/Application/UniXNU/UniXNU.inf
   UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
+  # Tb375fcRamDisk carries the public-domain LZMA SDK decoder (Lzma/LzmaDec.c)
+  # to unpack the UEPL container into 0xC0000000. Its own code is BSD-2-Patent.
   tb375fcPkg/Drivers/Tb375fcRamDisk/Tb375fcRamDisk.inf
 
   #

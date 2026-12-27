@@ -81,6 +81,18 @@ It builds on (and does not vendor) Mu-Silicium
 `7e2a44a7129856365a8d71eff83de38877b47e66` (release/202511), fetched at build
 time. Board-side changes: Tb375fcDisplayFix added to the FV and APRIORI with
 OVL0/OVL1 MMIO windows; UniXNUDxe added to DXE.inc; unified 8 MiB FD at
-0x40000000, 0x44601000 stack and 62 MiB Plan B payload window; PlatformSec
-keeps the LK watchdog (no DisableWatchDogTimer); firmware DTS framebuffer is
-2944x1840; no UFS diagnostic or PersistStore write path is included.
+0x40000000, 0x45001000 stack and 72 MiB payload transport window behind the
+FD; Tb375fcRamDisk decodes an LZMA-compressed UEPL payload container into the
+256 MiB window at 0xC0000000 so macOS 27.3's payload fits the 64 MiB boot_a
+image; PlatformSec keeps the LK watchdog (no DisableWatchDogTimer); firmware
+DTS framebuffer is 2944x1840; no UFS diagnostic or PersistStore write path is
+included.
+
+`Platforms/Lenovo/tb375fcPkg/Drivers/Tb375fcRamDisk/Lzma/` contains the LZMA
+SDK 19.00 decoder (`LzmaDec.c`, `LzmaDec.h`, `7zTypes.h`, `Compiler.h`,
+`Precomp.h`, Igor Pavlov, public domain) and EDK II's `UefiLzma.h` (Copyright
+(c) 2009, Intel Corporation, BSD-2-Clause-Patent), copied unmodified from
+Mu_Basecore `7e2a44a7129856365a8d71eff83de38877b47e66`
+(`MdeModulePkg/Library/LzmaCustomDecompressLib`). The UEPL container layout
+comes from otti83/hackiOS-TB375FC-pub (`uefipl.h`, v3 header with LZMA flag);
+only the format was reused, the packing and decoding code here is our own.

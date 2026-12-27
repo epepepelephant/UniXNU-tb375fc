@@ -24,6 +24,9 @@
 #   so the UEFI FD (whose first bytes are the SEC entry) is packed as a gzip
 #   kernel with ramdisk_size = 0. FD_BASE is that kernel_addr, so BootShim only
 #   has to relocate and branch; no bootloader-side change is needed.
+#   The payload transport follows the FD at 0x40800150 (reserved through
+#   0x45001000): either a raw FAT volume or a UEPL-LZMA container that
+#   Tb375fcRamDisk decodes into the 256 MiB window at 0xC0000000.
 #
 
 #
