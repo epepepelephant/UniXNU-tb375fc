@@ -10,7 +10,7 @@ summary = "Lenovo TB375FC (MT6897 / MT8792) UniXNU main device repository with t
 id = "configuration"
 status = "implemented"
 components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
-paths = ["board.toml", "feeds.toml", "configs/**", "dts/**", "soc/mt6897/soc.toml", "unixnu.lock", "local.toml.example", "AGENTS.md"]
+paths = ["board.toml", "feeds.toml", "configs/**", "dts/**", "soc/mt6897/soc.toml", "unixnu.lock", "local.toml.example", "AGENTS.md", ".gitignore"]
 inputs = [
   "Device identity from the 2026-12-27 read-only stock collection: Lenovo TB375FC (product TB375FC, name TB375FC_PRC, board P98300DA2), Android 16 ZUXOS 1.5.10.103, MT6897/MT8792 (ro.board.platform mt6897, ro.boot.hardware mt8792), 8 GiB RAM (ro.boot.ddr_size 8589934592), 256 GiB UFS (ro.boot.flash_name Samsung_KLUEG4RHHF-F0G1_8GB_256GB), Wi-Fi-only tablet (ro.odm.lenovo.tablet wifi), locked green bootloader, slot _a.",
   "Default OS profile macos-27.3-26C5035r (arm64e, xnu-12377.121.6) selected in board.toml; the iPadOS 27.0.1 profile remains available with --os ipados-27. Framework pinned by ci/framework-revision to e839161d2405ef2fcb4bea26ba72e6203aabc1bf.",
