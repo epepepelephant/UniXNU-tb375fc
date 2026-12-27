@@ -33,7 +33,7 @@ void (*arm64_platform_sleep_hook)(tb_bool_t);
 tb_bool_t (*arm64_platform_idle_enter_hook)(const void *, tb_bool_t,
     tb_bool_t (*)(void));
 void (*arm64_platform_idle_resume_hook)(const void *);
-volatile uint32_t native_legacy_panel_off;
+__attribute__((weak, visibility("hidden"))) volatile uint32_t native_legacy_panel_off;
 volatile uint32_t native_external_display_active;
 volatile uint32_t sheng_system_sleeping;
 int sheng_sched_has_active_gpu_render(void) { return 0; }
