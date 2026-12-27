@@ -317,7 +317,7 @@ jobs:
               mkdir -p "$dtc_dir"
               curl -fsSL https://www.kernel.org/pub/software/utils/dtc/dtc-1.7.2.tar.xz -o "$RUNNER_TEMP/dtc-1.7.2.tar.xz"
               tar -xJf "$RUNNER_TEMP/dtc-1.7.2.tar.xz" -C "$RUNNER_TEMP"
-              make -C "$dtc_dir" NO_YAML=1 NO_PYTHON=1 NO_VALGRIND=1 -j"$(sysctl -n hw.ncpu)" dtc
+              make -C "$dtc_dir" NO_YAML=1 NO_PYTHON=1 NO_VALGRIND=1 WARNINGS= -j"$(sysctl -n hw.ncpu)" dtc
               export PATH="$dtc_dir:$PATH"
               echo "$dtc_dir" >> "$GITHUB_PATH"
             fi
