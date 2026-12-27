@@ -190,9 +190,27 @@ include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot",
 # 0xC0000000 (MemoryMapLib.c "UEPL Ramdisk 256M"); the container is LZMA
 # compressed into the 72 MiB transport window behind the FD.
 size_mib = 256
+# Read-only UFS root windows (package/Tb375fcUfs.cpp). tbroot=1 gates native_source_storage_start;
+# the three windows map the SHNGROOT v1 images inside GPT #85 macos (4 KiB LBAs):
+#   OS 28,233,984..31,772,415 (14,493,417,472 B), SystemOS 31,772,416..32,484,607
+#   (2,917,138,432 B), App 32,484,608..32,497,919 (54,525,952 B). The *_uuid values are the
+#   APFS volume UUIDs the mounted IOMedia must report (profile [root] UUIDs), not device UUIDs.
+# tb_unverified=1 is required for now: the signed RootPolicies handoff would have to carry the
+# full block hash tables in boot_a (OS alone is 3,538,432 * 32 B = 113.2 MB > 64 MiB; all
+# three exceed DarwinBoot's 128 MiB limit) and this kernel has no path to read NAME.vroot
+# objects from userdata. Without tb_unverified=1 native_source_root_policies_load() panics on
+# the missing /chosen/memory-map RootPolicies handoff. With tb_unverified=1 every window is
+# still UUID-gated and owner-root mount/boot-manifest checks accept it, without per-block hashes.
 kernel_args = ["-v", "serial=3", "debug=0x14e", "use_contiguous_hint=0", "vc-text=1",
                "apfs-boot-shim=1", "aks=1", "aks-sls=3", "aks-data-identity=2",
-               "vm_compressor=2", "vm_compression_limit=524288"]
+               "vm_compressor=2", "vm_compression_limit=524288",
+               "tbroot=1", "tb_unverified=1",
+               "tbroot_lba=28233984", "tbroot_blocks=3538432",
+               "tbroot_uuid=84581E99-85BE-4957-AC53-2947E887B3E4",
+               "tbsys_lba=31772416", "tbsys_blocks=712192",
+               "tbsys_uuid=6678E466-2F88-4C56-9408-DC7361BAA0BA",
+               "tbapp_lba=32484608", "tbapp_blocks=13312",
+               "tbapp_uuid=F2AEA010-C8EB-4AF8-92A9-4B90781CD668"]
 
 [os_overrides."macos-27.3-26C5035r".payload.adt]
 chip_id = "6050"
