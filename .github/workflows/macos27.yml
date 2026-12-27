@@ -43,6 +43,11 @@ on:
         type: choice
         options: ["auto", "macos-26", "macos-26-intel", "macos-15", "macos-15-intel"]
         default: "auto"
+      runner_kernel:
+        description: "Runner pool for the kernel-seed-payload job: auto races macos-26 and macos-26-intel (the hosted images with Xcode 26.6); or pin one label"
+        type: choice
+        options: ["auto", "macos-26", "macos-26-intel"]
+        default: "auto"
 
 permissions:
   contents: read
@@ -199,7 +204,15 @@ jobs:
   kernel-seed-payload:
     needs: firmware-fd
     if: inputs.job == 'kernel-seed-payload' || inputs.job == 'all'
-    runs-on: macos-26
+    strategy:
+      # Only the macos-26 images (arm64 and Intel) carry Xcode 26.6; macOS 15
+      # images stop at Xcode 26.3 and xcode-27 has no Xcode 26.6.  Race the two
+      # pools because hosted-runner acquisition intermittently cancels a queued
+      # job after 15 minutes.
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON((inputs.runner_kernel == '' || inputs.runner_kernel == 'auto') && '["macos-26","macos-26-intel"]' || format('["{0}"]', inputs.runner_kernel)) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -257,9 +270,71 @@ jobs:
 
       - name: Install host tools
         run: |
-          brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3 blacktop/tap/ipsw
-          command -v unifdef >/dev/null || { brew install unifdef; echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"; }
-          echo "OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
+          arch="$(uname -m)"
+          # ipsw: the Homebrew formula installs this pinned release archive; on
+          # Intel macOS 26 Homebrew has no x86_64 bottles and would build
+          # formulae (openssl@3, zstd, libheif, ...) from source for hours.
+          ipsw_tool="$RUNNER_TEMP/ipsw-tool"
+          mkdir -p "$ipsw_tool"
+          if [ "$arch" = "arm64" ]; then
+            ipsw_url="https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_arm64_extras.tar.gz"
+            ipsw_sha="3bcfe41764a17f1d115deff6b0745de2ad73e68e8c0589ce2e7cee87109bb3b4"
+          else
+            ipsw_url="https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_x86_64_extras.tar.gz"
+            ipsw_sha="cbc5001c15b015cfa3c944d480aba0c13efcf80a9b331255f98a99df6e80bb3a"
+          fi
+          curl -fsSL "$ipsw_url" -o "$ipsw_tool/ipsw.tar.gz"
+          echo "$ipsw_sha  $ipsw_tool/ipsw.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$ipsw_tool/ipsw.tar.gz" -C "$ipsw_tool"
+          test -x "$ipsw_tool/ipsw"
+          "$ipsw_tool/ipsw" --help >/dev/null
+          echo "$ipsw_tool" >> "$GITHUB_PATH"
+          if [ "$arch" = "arm64" ]; then
+            brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3
+            command -v unifdef >/dev/null || { brew install unifdef; echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"; }
+            llvm_prefix="$(brew --prefix llvm)"
+            openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          else
+            # macos-26-intel ships Xcode 26.6, llvm@20, cmake, ninja, pkgconf,
+            # rustup/rust, zstd and openssl@3.  Use them instead of Homebrew
+            # source builds; only mtools/unifdef and dtc (from the upstream
+            # tarball, without libyaml/meson) are built here.
+            llvm_prefix="$(brew --prefix llvm@20)"
+            test -x "$llvm_prefix/bin/llvm-objcopy"
+            test -x "$llvm_prefix/bin/llvm-nm"
+            test -x "$llvm_prefix/bin/llvm-as"
+            [ -d /usr/local/opt ] && ln -sfn "$llvm_prefix" /usr/local/opt/llvm 2>/dev/null || true
+            echo "$llvm_prefix/bin" >> "$GITHUB_PATH"
+            [ -d "$HOME/.cargo/bin" ] && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            command -v unifdef >/dev/null || { brew install unifdef; echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"; }
+            if ! command -v mformat >/dev/null; then
+              brew install mtools
+              export PATH="$(brew --prefix mtools)/bin:$PATH"
+              echo "$(brew --prefix mtools)/bin" >> "$GITHUB_PATH"
+            fi
+            if ! command -v dtc >/dev/null; then
+              dtc_dir="$RUNNER_TEMP/dtc-1.7.2"
+              mkdir -p "$dtc_dir"
+              curl -fsSL https://www.kernel.org/pub/software/utils/dtc/dtc-1.7.2.tar.xz -o "$RUNNER_TEMP/dtc-1.7.2.tar.xz"
+              tar -xJf "$RUNNER_TEMP/dtc-1.7.2.tar.xz" -C "$RUNNER_TEMP"
+              make -C "$dtc_dir" NO_YAML=1 NO_PYTHON=1 NO_VALGRIND=1 -j"$(sysctl -n hw.ncpu)" dtc
+              export PATH="$dtc_dir:$PATH"
+              echo "$dtc_dir" >> "$GITHUB_PATH"
+            fi
+            for tool in cmake ninja pkg-config zstd mformat mcopy dtc; do
+              command -v "$tool" >/dev/null || { echo "::error::$tool missing on macos-26-intel image"; exit 1; }
+            done
+            openssl_bin=""
+            for candidate in /usr/local/opt/openssl@3/bin/openssl /opt/homebrew/opt/openssl@3/bin/openssl; do
+              [ -x "$candidate" ] && openssl_bin="$candidate" && break
+            done
+            [ -n "$openssl_bin" ] || { echo "::error::openssl@3 missing on macos-26-intel image"; exit 1; }
+            for tool in "$llvm_prefix/bin/llvm-objcopy" "$llvm_prefix/bin/llvm-nm" "$llvm_prefix/bin/llvm-as"; do
+              [ -x "$tool" ] || { echo "::error::missing $tool"; exit 1; }
+            done
+          fi
+          echo "OPENSSL=$openssl_bin" >> "$GITHUB_ENV"
+          echo "LLVM_BIN=$llvm_prefix/bin" >> "$GITHUB_ENV"
           sw_vers; uname -m; xcodebuild -version
           df -h "$GITHUB_WORKSPACE"
 
@@ -354,7 +429,7 @@ jobs:
         id: bootimg
         if: steps.build.outcome == 'success'
         run: |
-          LLVM_DIR="$(brew --prefix llvm)/bin"
+          LLVM_DIR="${LLVM_BIN:-$(brew --prefix llvm)/bin}"
           test -x "$LLVM_DIR/clang" && test -x "$LLVM_DIR/llvm-objcopy" && test -x "$LLVM_DIR/llvm-nm"
           python3 device/ci/make-bootimg-uepl.py \
             --device "$GITHUB_WORKSPACE/device" \
@@ -430,6 +505,10 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
+          # Matrix legs share one canonical artifact name; the build is
+          # deterministic, so the last successful leg may replace an identical
+          # earlier upload instead of failing on the name.
+          overwrite: true
 
       - name: Pack the encrypted cache (success only)
         id: cache-pack
@@ -500,7 +579,7 @@ jobs:
         if: always() && steps.logs.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tb375fc-macos27-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: tb375fc-macos27-logs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runner }}
           path: ${{ runner.temp }}/public-logs/*.log
           retention-days: 7
           if-no-files-found: warn
@@ -516,7 +595,8 @@ jobs:
           {
             echo "## TB375FC macOS 27.3 kernel-seed-payload: ${RESULT:-not-started} (boot.img: ${BOOTIMG:-skipped}, finalize: ${FINALIZE:-skipped})"
             echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
-            echo "UniXNU: $FRAMEWORK_REVISION; Xcode 26.6; standard macos-26 runner."
+            echo "UniXNU: $FRAMEWORK_REVISION; Xcode 26.6; runner: ${{ matrix.runner }}."
+            echo "Matrix legs share one canonical artifact name; check the sealed artifact list when another leg was not acquired."
             echo "Encrypted artifact: tb375fc-macos27-kernel-payload-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
             echo "boot.img carries BootShim + 8 MiB FD + a UEPL-LZMA payload container (decoded at 0xC0000000, 256 MiB FAT)."
             echo "boot_a.img (64 MiB with stock vbmeta + AVBf footer) is included only when secret TB375FC_STOCK_VBMETA_B64 is set; otherwise finalize it locally with ci/finalize-boot-a.py before flashing boot_a."
@@ -531,7 +611,8 @@ jobs:
             "$RUNNER_TEMP/public-logs" device/.cache/firmware "$RUNNER_TEMP/uefi-fd" 2>/dev/null || true
           rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/kcache" \
             "$RUNNER_TEMP/public-logs" device/.cache/firmware "$RUNNER_TEMP/uefi-fd" \
-            "$RUNNER_TEMP/stock-vbmeta.bin" \
+            "$RUNNER_TEMP/stock-vbmeta.bin" "$RUNNER_TEMP/ipsw-tool" \
+            "$RUNNER_TEMP/dtc-1.7.2" "$RUNNER_TEMP/dtc-1.7.2.tar.xz" \
             "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-* || true
 
   userdata:
@@ -575,8 +656,39 @@ jobs:
 
       - name: Install host tools
         run: |
-          brew install openssl@3 blacktop/tap/ipsw zstd
-          echo "OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
+          arch="$(uname -m)"
+          # ipsw: pinned macOS release archive (the same tarball the Homebrew
+          # formula installs).  Avoids Homebrew source builds on Intel, where
+          # the image has no x86_64 bottles.
+          ipsw_tool="$RUNNER_TEMP/ipsw-tool"
+          mkdir -p "$ipsw_tool"
+          if [ "$arch" = "arm64" ]; then
+            ipsw_url="https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_arm64_extras.tar.gz"
+            ipsw_sha="3bcfe41764a17f1d115deff6b0745de2ad73e68e8c0589ce2e7cee87109bb3b4"
+          else
+            ipsw_url="https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_x86_64_extras.tar.gz"
+            ipsw_sha="cbc5001c15b015cfa3c944d480aba0c13efcf80a9b331255f98a99df6e80bb3a"
+          fi
+          curl -fsSL "$ipsw_url" -o "$ipsw_tool/ipsw.tar.gz"
+          echo "$ipsw_sha  $ipsw_tool/ipsw.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$ipsw_tool/ipsw.tar.gz" -C "$ipsw_tool"
+          test -x "$ipsw_tool/ipsw"
+          "$ipsw_tool/ipsw" --help >/dev/null
+          echo "$ipsw_tool" >> "$GITHUB_PATH"
+          # openssl@3 and zstd are preinstalled on the hosted macOS images;
+          # only fall back to Homebrew when a tool is missing.
+          openssl_bin=""
+          for candidate in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+            [ -x "$candidate" ] && openssl_bin="$candidate" && break
+          done
+          if [ -z "$openssl_bin" ]; then
+            brew install openssl@3
+            openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          fi
+          test -x "$openssl_bin"
+          command -v zstd >/dev/null || brew install zstd
+          command -v zstd >/dev/null
+          echo "OPENSSL=$openssl_bin" >> "$GITHUB_ENV"
           [ -x /usr/bin/aea ] || { echo "::error::/usr/bin/aea missing (AEA decryption needs macOS 12+)"; exit 1; }
           sw_vers; uname -m; df -h "$GITHUB_WORKSPACE"
 
@@ -587,7 +699,8 @@ jobs:
           OS_INPUT: ${{ inputs.os }}
         run: |
           ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_INPUT"
-          ./unixnu fetch --os "$OS_INPUT"
+          # userdata reads only the OS profile and the IPSW; skip `unixnu fetch`
+          # (no source feeds are needed and it saves ~1-2 GiB of disk).
           python3 - "$GITHUB_ENV" "$OS_INPUT" <<'PY'
           import os, sys
           sys.path.insert(0, 'scripts')
@@ -601,6 +714,19 @@ jobs:
           print(f"work dir: {ctx.work}; OS build: {ctx.board.get('ipsw', {}).get('build', '')}")
           PY
 
+      - name: Prefetch userdata disk images without keeping AEA archives
+        working-directory: UniXNU
+        env:
+          OS_INPUT: ${{ inputs.os }}
+        run: |
+          # The hosted macOS runner has ~44 GiB free on /System/Volumes/Data.
+          # Decrypt and drop each .aea window one at a time instead of keeping
+          # both encrypted archives (13 GiB) beside the plain images and the
+          # 16.27 GiB output.  Workspace path in this checkout: ../device.
+          python3 ../device/ci/prefetch-userdata-aea.py \
+            --unixnu "$PWD" --device "$UNIXNU_DEVICE" --os "$OS_INPUT"
+          df -h "$GITHUB_WORKSPACE"
+
       - name: Build userdata
         id: userdata
         working-directory: UniXNU
@@ -611,6 +737,9 @@ jobs:
           ./unixnu build userdata --os "${{ inputs.os }}"
           df -h "$GITHUB_WORKSPACE"
           ls -l "$WORK_DIR/userdata"
+          # Drop the decrypted IPSW cache (~13 GiB) before compression.
+          rm -rf out/ipsw
+          df -h "$GITHUB_WORKSPACE"
 
       - name: Seal and split userdata
         id: seal
@@ -620,9 +749,14 @@ jobs:
           JSON="$WORK_DIR/userdata/userdata-root.json"
           test -f "$IMG" && test -f "$JSON"
           zstd -q --sparse -T0 -3 "$IMG" -o "$RUNNER_TEMP/userdata-root.img.zst"
+          # The raw image is no longer needed once compressed (frees ~16.3 GiB).
+          rm -f "$IMG"
           # Portable BSD/GNU split: lowercase suffix, alphabetic part names (ud-part-aa, ...).
           split -b 1536m -a 2 "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP/ud-part-"
           ls -l "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-*
+          # seal-outputs.py reads only the chunks; drop the concatenated stream.
+          rm -f "$RUNNER_TEMP/userdata-root.img.zst"
+          df -h "$RUNNER_TEMP"
           python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
             --out "$RUNNER_TEMP/sealed" --cms-per-file \
             --file "userdata-root.json=$JSON" \
@@ -699,6 +833,7 @@ jobs:
             echo "UniXNU: $FRAMEWORK_REVISION; runner: ${{ matrix.runner }}."
             echo "Encrypted artifact: tb375fc-macos27-userdata-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
             echo "Matrix legs share one canonical artifact name; check the sealed artifact list when another leg was not acquired."
+            echo "AEA windows are decrypted one at a time and their archives removed (ci/prefetch-userdata-aea.py); raw image and decrypted cache are deleted before sealing."
             echo "No IPSW or plaintext userdata image is published; chunks are encrypted individually."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -708,7 +843,8 @@ jobs:
           chmod -R u+w UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/public-logs" \
             device/.cache/firmware 2>/dev/null || true
           rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/public-logs" \
-            device/.cache/firmware "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-* || true
+            device/.cache/firmware "$RUNNER_TEMP/ipsw-tool" \
+            "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-* || true
 
   firmware-bootimg:
     if: inputs.job == 'firmware-bootimg' || inputs.job == 'all'

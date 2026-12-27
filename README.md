@@ -89,16 +89,23 @@ these jobs:
   and Mu_Basecore `7e2a44a`, overlays the embedded `uefi-tb375fc/` platform
   package and builds `SILICIUM_UEFI.fd` plus the device tree, published as an
   encrypted artifact for `kernel-seed-payload`.
-- `kernel-seed-payload` (`macos-26`): builds `kernel.macho`, `payload.img` and
-  `data.dbr` (`./unixnu build kernel payload --os macos-27 --init-data`), then
-  packs `boot.img` with `ci/make-bootimg-uepl.py` (UEPL-LZMA container). When
-  the optional secret `TB375FC_STOCK_VBMETA_B64` is set it also runs
+- `kernel-seed-payload` (`macos-26` / `macos-26-intel` matrix, the two hosted
+  images with Xcode 26.6; `runner_kernel` pins one label): builds
+  `kernel.macho`, `payload.img` and `data.dbr`
+  (`./unixnu build kernel payload --os macos-27 --init-data`), then packs
+  `boot.img` with `ci/make-bootimg-uepl.py` (UEPL-LZMA container). When the
+  optional secret `TB375FC_STOCK_VBMETA_B64` is set it also runs
   `ci/finalize-boot-a.py` to produce the flashable 64 MiB `boot_a.img` (raw
   `boot.img` is kept for debugging); without the secret only the raw image is
   produced and must be finalized on the operator host.
-- `userdata` (`macos-26` or the `runner_userdata` fallback): builds
-  `userdata-root.img`, compresses it (`zstd --sparse`), splits it into 1536 MiB
-  chunks and encrypts each chunk separately.
+- `userdata` (matrix over `macos-26`, `macos-26-intel`, `macos-15`,
+  `macos-15-intel`; `runner_userdata` pins one label): prefetches and decrypts
+  each AEA window one at a time, deleting each `.aea` archive immediately
+  (`ci/prefetch-userdata-aea.py`) to fit the hosted runner's disk, builds
+  `userdata-root.img`, drops the decrypted cache and raw image, compresses it
+  (`zstd --sparse`), splits it into 1536 MiB chunks and encrypts each chunk
+  separately. Matrix legs share one canonical artifact name (`overwrite: true`);
+  check the artifact list if a leg was cancelled while queued.
 - `firmware-bootimg` (`ubuntu-24.04`): builds the FD and a payload-less
   Plan A `boot.img` for bring-up; the payload boot image comes from
   `kernel-seed-payload`.
