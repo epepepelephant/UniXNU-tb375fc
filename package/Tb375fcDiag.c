@@ -20,9 +20,11 @@
  */
 extern uintptr_t ml_io_map(uintptr_t pa, uintptr_t size);
 extern uint64_t kvtophys(uintptr_t va);
+extern int tb375fc_ufs_write_mrdump_block(uint32_t lba, const void *in);
+void tb375fc_diag_fb_yield(void);
 
 #define UFS_PA      0x112b0000u
-#define MRD_LBA     31170552u
+#define MRD_LBA     62410744u /* 8+256 LUN2 sdc81 mrdump start (62,410,744..62,476,279) */
 #define MRD_BLOCKS  65536u
 #define BLOCK       TB375FC_DIAG_BLOCK
 #define LOG_BYTES   TB375FC_DIAG_LOG_BYTES
@@ -60,8 +62,14 @@ static uint8_t bounce[BLOCK] ALIGN_DMA;
  * this preserves exact wrap boundaries and never takes the BSD log lock.
  * Section labels fit in the 128 bytes left in the existing on-disk payload.
  */
-#define STREAM_BYTES ((LOG_BYTES - 128u) / 2u)
-static uint8_t ring[STREAM_BYTES], log_ring[STREAM_BYTES], snapshot[LOG_BYTES];
+#define CON_BYTES 8192u
+#define MSG_BYTES 12288u
+#define GPU_BYTES (LOG_BYTES - 128u - CON_BYTES - MSG_BYTES)
+_Static_assert(CON_BYTES + MSG_BYTES + GPU_BYTES + 128u == LOG_BYTES, "diag split");
+static uint8_t ring[CON_BYTES], log_ring[MSG_BYTES], gpu_ring[GPU_BYTES], snapshot[LOG_BYTES];
+static char gpu_line[240];
+static uint32_t gpu_line_len;
+static uint64_t gpu_total;
 static uint32_t ring_lock, io_lock, enabled, stopped, vm_called;
 static uint32_t dropped, panic_seen, error_code = TB375FC_DIAG_NOT_READY;
 static uint32_t seq, writes, errors;
@@ -79,7 +87,7 @@ static uint64_t ticks(void)
 static uint64_t irq_save(void)
 {
     uint64_t daif;
-    __asm__ volatile("mrs %0, daif; msr daifset, #3" : "=r"(daif) :: "memory");
+    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #3" : "=r"(daif) :: "memory");
     return daif;
 }
 
@@ -96,6 +104,115 @@ static int try_lock(uint32_t *lock)
 static void unlock(uint32_t *lock)
 {
     __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+}
+
+/* Direct live framebuffer console at verified ZUXOS 1.5.10.123 scanout base 0xFC16F000.
+ * Maps top 12 MiB (rows 0..1068 of 2944x1840x32), draws 3x scaled 5x7 ASCII glyphs
+ * (18x27 px -> 160 cols x 36 rows) below the green handoff bar, and yields automatically
+ * when NativeLegacyDisplay activates. */
+#define FB_PA         0xFC16F000u
+#define FB_MAP_BYTES  0x00C00000u
+#define FB_STRIDE_PX  2944u
+#define FB_TOP_Y      40u
+#define FB_SCALE      3u
+#define FB_CELL_W     (6u * FB_SCALE)
+#define FB_CELL_H     (9u * FB_SCALE)
+#define FB_COLS       160u
+#define FB_ROWS       36u
+#define FB_BG         0xFF0A1424u
+#define FB_FG         0xFFFFFFFFu
+#define FB_CURSOR_BAR 0xFF20AA55u
+
+static uintptr_t fb_va;
+static uint32_t fb_lock, fb_yielded, fb_col, fb_row;
+
+/* Compact 5x7 ASCII font (0x20..0x7E), 5 columns per glyph, bit0=top..bit6=bottom. */
+static const uint8_t font5x7[96][5] = {
+    {0x00,0x00,0x00,0x00,0x00},{0x00,0x00,0x5F,0x00,0x00},{0x00,0x07,0x00,0x07,0x00},{0x14,0x7F,0x14,0x7F,0x14},
+    {0x24,0x2A,0x7F,0x2A,0x12},{0x23,0x13,0x08,0x64,0x62},{0x36,0x49,0x55,0x22,0x50},{0x00,0x05,0x03,0x00,0x00},
+    {0x00,0x1C,0x22,0x41,0x00},{0x00,0x41,0x22,0x1C,0x00},{0x14,0x08,0x3E,0x08,0x14},{0x08,0x08,0x3E,0x08,0x08},
+    {0x00,0x50,0x30,0x00,0x00},{0x08,0x08,0x08,0x08,0x08},{0x00,0x60,0x60,0x00,0x00},{0x20,0x10,0x08,0x04,0x02},
+    {0x3E,0x51,0x49,0x45,0x3E},{0x00,0x42,0x7F,0x40,0x00},{0x42,0x61,0x51,0x49,0x46},{0x21,0x41,0x45,0x4B,0x31},
+    {0x18,0x14,0x12,0x7F,0x10},{0x27,0x45,0x45,0x45,0x39},{0x3C,0x4A,0x49,0x49,0x30},{0x01,0x71,0x09,0x05,0x03},
+    {0x36,0x49,0x49,0x49,0x36},{0x06,0x49,0x49,0x29,0x1E},{0x00,0x36,0x36,0x00,0x00},{0x00,0x56,0x36,0x00,0x00},
+    {0x08,0x14,0x22,0x41,0x00},{0x14,0x14,0x14,0x14,0x14},{0x00,0x41,0x22,0x14,0x08},{0x02,0x01,0x51,0x09,0x06},
+    {0x32,0x49,0x79,0x41,0x3E},{0x7E,0x11,0x11,0x11,0x7E},{0x7F,0x49,0x49,0x49,0x36},{0x3E,0x41,0x41,0x41,0x22},
+    {0x7F,0x41,0x41,0x22,0x1C},{0x7F,0x49,0x49,0x49,0x41},{0x7F,0x09,0x09,0x09,0x01},{0x3E,0x41,0x49,0x49,0x7A},
+    {0x7F,0x08,0x08,0x08,0x7F},{0x00,0x41,0x7F,0x41,0x00},{0x20,0x40,0x41,0x3F,0x01},{0x7F,0x08,0x14,0x22,0x41},
+    {0x7F,0x40,0x40,0x40,0x40},{0x7F,0x02,0x0C,0x02,0x7F},{0x7F,0x04,0x08,0x10,0x7F},{0x3E,0x41,0x41,0x41,0x3E},
+    {0x7F,0x09,0x09,0x09,0x06},{0x3E,0x41,0x51,0x21,0x5E},{0x7F,0x09,0x19,0x29,0x46},{0x46,0x49,0x49,0x49,0x31},
+    {0x01,0x01,0x7F,0x01,0x01},{0x3F,0x40,0x40,0x40,0x3F},{0x1F,0x20,0x40,0x20,0x1F},{0x3F,0x40,0x38,0x40,0x3F},
+    {0x63,0x14,0x08,0x14,0x63},{0x07,0x08,0x70,0x08,0x07},{0x61,0x51,0x49,0x45,0x43},{0x00,0x7F,0x41,0x41,0x00},
+    {0x02,0x04,0x08,0x10,0x20},{0x00,0x41,0x41,0x7F,0x00},{0x04,0x02,0x01,0x02,0x04},{0x40,0x40,0x40,0x40,0x40},
+    {0x00,0x01,0x02,0x04,0x00},{0x20,0x54,0x54,0x54,0x78},{0x7F,0x48,0x44,0x44,0x38},{0x38,0x44,0x44,0x44,0x20},
+    {0x38,0x44,0x44,0x48,0x7F},{0x38,0x54,0x54,0x54,0x18},{0x08,0x7E,0x09,0x01,0x02},{0x0C,0x52,0x52,0x52,0x3E},
+    {0x7F,0x08,0x04,0x04,0x78},{0x00,0x44,0x7D,0x40,0x00},{0x20,0x40,0x44,0x3D,0x00},{0x7F,0x10,0x28,0x44,0x00},
+    {0x00,0x41,0x7F,0x40,0x00},{0x7C,0x04,0x18,0x04,0x78},{0x7C,0x08,0x04,0x04,0x78},{0x38,0x44,0x44,0x44,0x38},
+    {0x7C,0x14,0x14,0x14,0x08},{0x08,0x14,0x14,0x18,0x7C},{0x7C,0x08,0x04,0x04,0x08},{0x48,0x54,0x54,0x54,0x20},
+    {0x04,0x3F,0x44,0x40,0x20},{0x3C,0x40,0x40,0x20,0x7C},{0x1C,0x20,0x40,0x20,0x1C},{0x3C,0x40,0x30,0x40,0x3C},
+    {0x44,0x28,0x10,0x28,0x44},{0x0C,0x50,0x50,0x50,0x3C},{0x44,0x64,0x54,0x4C,0x44},{0x00,0x08,0x36,0x41,0x00},
+    {0x00,0x00,0x7F,0x00,0x00},{0x00,0x41,0x36,0x08,0x00},{0x08,0x04,0x08,0x10,0x08},{0x00,0x00,0x00,0x00,0x00}
+};
+
+static void fb_clear_row(uint32_t row, uint32_t color)
+{
+    if (!fb_va || row >= FB_ROWS) return;
+    volatile uint32_t *base = (volatile uint32_t *)fb_va;
+    uint32_t y0 = FB_TOP_Y + row * FB_CELL_H;
+    for (uint32_t dy = 0; dy < FB_CELL_H; dy++) {
+        volatile uint32_t *line = base + (size_t)(y0 + dy) * FB_STRIDE_PX;
+        for (uint32_t x = 0; x < FB_COLS * FB_CELL_W; x++) line[x] = color;
+    }
+}
+
+static void fb_putc_locked(char ch)
+{
+    if (!fb_va || __atomic_load_n(&fb_yielded, __ATOMIC_ACQUIRE)) return;
+    if (ch == '\r') { fb_col = 0; return; }
+    if (ch == '\n') {
+        fb_col = 0;
+        fb_row = (fb_row + 1u) % FB_ROWS;
+        fb_clear_row(fb_row, FB_BG);
+        fb_clear_row((fb_row + 1u) % FB_ROWS, FB_CURSOR_BAR);
+        return;
+    }
+    if (fb_col >= FB_COLS) {
+        fb_col = 0;
+        fb_row = (fb_row + 1u) % FB_ROWS;
+        fb_clear_row(fb_row, FB_BG);
+        fb_clear_row((fb_row + 1u) % FB_ROWS, FB_CURSOR_BAR);
+    }
+    unsigned idx = ((unsigned char)ch >= 0x20u && (unsigned char)ch <= 0x7eu) ? ((unsigned char)ch - 0x20u) : 0u;
+    const uint8_t *g = font5x7[idx];
+    volatile uint32_t *base = (volatile uint32_t *)fb_va;
+    uint32_t x0 = 16u + fb_col * FB_CELL_W;
+    uint32_t y0 = FB_TOP_Y + fb_row * FB_CELL_H;
+    for (uint32_t gy = 0; gy < 7u; gy++) {
+        for (uint32_t gx = 0; gx < 5u; gx++) {
+            uint32_t c = ((g[gx] >> gy) & 1u) ? FB_FG : FB_BG;
+            for (uint32_t sy = 0; sy < FB_SCALE; sy++) {
+                volatile uint32_t *p = base + (size_t)(y0 + gy * FB_SCALE + sy) * FB_STRIDE_PX + x0 + gx * FB_SCALE;
+                p[0] = c; p[1] = c; p[2] = c;
+            }
+        }
+    }
+    fb_col++;
+}
+
+static void fb_emit_char(char ch)
+{
+    if (!__atomic_load_n(&fb_va, __ATOMIC_ACQUIRE) || __atomic_load_n(&fb_yielded, __ATOMIC_ACQUIRE)) return;
+    uint64_t irq = irq_save();
+    if (try_lock(&fb_lock)) {
+        fb_putc_locked(ch);
+        unlock(&fb_lock);
+    }
+    irq_restore(irq);
+}
+
+void tb375fc_diag_fb_yield(void)
+{
+    __atomic_store_n(&fb_yielded, 1u, __ATOMIC_RELEASE);
 }
 
 static void zero(void *p, size_t n)
@@ -175,7 +292,7 @@ static void absorb_uic_error(void)
 /* Single allow-list predicate, applied to both the request and encoded CDB.
  * No externally supplied LBA, LUN, length or DMA address is accepted by APIs.
  */
-static int write_permitted(uint32_t lba, uint32_t blocks)
+static int __attribute__((unused)) write_permitted(uint32_t lba, uint32_t blocks)
 {
     return blocks == 1 && lba >= MRD_LBA + LOG_BLOCK &&
         (uint64_t)lba + blocks <= (uint64_t)MRD_LBA + LOG_BLOCK + 2u * SLOT_BLOCKS &&
@@ -263,7 +380,7 @@ static int transfer_block(uint32_t lba, uint64_t deadline, int read)
     return 0;
 }
 
-static int write_block(uint32_t lba, uint64_t deadline)
+static int __attribute__((unused)) write_block(uint32_t lba, uint64_t deadline)
 {
     return transfer_block(lba, deadline, 0);
 }
@@ -329,7 +446,7 @@ static int power_mode_hs(uint32_t lanes_tx, uint32_t lanes_rx, uint32_t gear)
 
 /* Switch LK's PWM-G1 single-lane link (~9 ms per 4 KiB read) to the fastest common HS gear.
  * out[0..5] = result, pwrmode, txgear, rxgear, active tx lanes, active rx lanes (after). */
-int tb375fc_ufs_link_hs(int32_t out[6])
+int tb375fc_diag_ufs_link_hs(int32_t out[6])
 {
     static const unsigned attrs[] = { 0x1571, 0x1568, 0x1583, 0x1560, 0x1580, 0x156a, 0x1561, 0x1581, 0x1587 };
     uint32_t v[9] = {0}, peer = 0;
@@ -355,7 +472,7 @@ int tb375fc_ufs_link_hs(int32_t out[6])
     return r < 0 ? r : 0;
 }
 
-int tb375fc_ufs_read_block(uint32_t lba, void *out)
+int tb375fc_diag_ufs_read_block(uint32_t lba, void *out)
 {
     if (!out) return -(int)TB375FC_DIAG_POLICY;
     if (!__atomic_load_n(&enabled, __ATOMIC_ACQUIRE)) return -(int)tb375fc_diag_last_error();
@@ -382,9 +499,16 @@ static void append(const char *prefix, const char *text, int newline)
     for (unsigned s = 0; s < 2; s++) {
         const char *p = strings[s];
         /* Bounded for panic/stage callers; arguments must be valid C strings. */
-        for (unsigned n = 0; p && *p && n < 512u; n++) ring[total++ % STREAM_BYTES] = (uint8_t)*p++;
+        for (unsigned n = 0; p && *p && n < 512u; n++) {
+            uint8_t c = (uint8_t)*p++;
+            ring[total++ % CON_BYTES] = c;
+            fb_emit_char((char)c);
+        }
     }
-    if (newline) ring[total++ % STREAM_BYTES] = '\n';
+    if (newline) {
+        ring[total++ % CON_BYTES] = '\n';
+        fb_emit_char('\n');
+    }
     unlock(&ring_lock);
     irq_restore(irq);
 }
@@ -397,11 +521,11 @@ void tb375fc_diag_early_init(void)
     append("[tbdiag] ", "early RAM recorder", 1);
 }
 
-static void record_char(uint8_t *buffer, uint64_t *count, char c)
+static void record_char(uint8_t *buffer, uint64_t *count, char c, uint32_t size)
 {
     uint64_t irq = irq_save();
     if (try_lock(&ring_lock)) {
-        buffer[(*count)++ % STREAM_BYTES] = (uint8_t)c;
+        buffer[(*count)++ % size] = (uint8_t)c;
         unlock(&ring_lock);
     } else __atomic_fetch_add(&dropped, 1u, __ATOMIC_RELAXED);
     irq_restore(irq);
@@ -409,27 +533,87 @@ static void record_char(uint8_t *buffer, uint64_t *count, char c)
 
 void tb375fc_diag_putc(char c)
 {
-    record_char(ring, &total, c);
+    record_char(ring, &total, c, CON_BYTES);
+    fb_emit_char(c);
+}
+
+static int gpu_line_has(const char *tag)
+{
+    uint32_t tlen = 0;
+    while (tag[tlen]) tlen++;
+    if (!tlen || tlen > gpu_line_len) return 0;
+    for (uint32_t i = 0; i + tlen <= gpu_line_len; i++) {
+        uint32_t j = 0;
+        while (j < tlen && gpu_line[i + j] == tag[j]) j++;
+        if (j == tlen) return 1;
+    }
+    return 0;
+}
+
+static void gpu_filter_char(char c)
+{
+    if (c != '\n') {
+        if (gpu_line_len < sizeof(gpu_line)) {
+            gpu_line[gpu_line_len++] = c;
+        }
+        return;
+    }
+    static const char *const tags[] = {
+        "Mali", "AGX", "NativeAdreno", "IOUC", "MACF", "iokit",
+        "Metal", "GPU", "gpu", "addon", "panic", "M3-STAT", "Corpse",
+        "Tb375fcTouch", "MT6897 ZC", "watchdog-policy",
+        "owner Data", "WindowServer", "nm-mali", "nm-err", "nm-ycbcr",
+        "ws-iosurf", "ws-splits", "mali-ws", "hid-tree", "tbdiag",
+        "GopDisplay", "AppleDisplay"
+    };
+    int match = 0;
+    for (unsigned t = 0; t < sizeof(tags) / sizeof(tags[0]); t++) {
+        if (gpu_line_has(tags[t])) {
+            match = 1;
+            break;
+        }
+    }
+    if (match) {
+        for (uint32_t i = 0; i < gpu_line_len; i++) {
+            record_char(gpu_ring, &gpu_total, gpu_line[i], GPU_BYTES);
+        }
+        record_char(gpu_ring, &gpu_total, '\n', GPU_BYTES);
+    }
+    gpu_line_len = 0;
 }
 
 void tb375fc_diag_msgbuf_putc(char c)
 {
     /* Called under bsd_log_lock: RAM only, no printf, flush or blocking lock. */
-    record_char(log_ring, &log_total, c);
+    record_char(log_ring, &log_total, c, MSG_BYTES);
+    gpu_filter_char(c);
+    fb_emit_char(c);
 }
 
 /* Caller holds ring_lock; each section is chronological, not a merged timeline. */
 static uint32_t snapshot_stream(uint32_t off, const char *title,
-    const uint8_t *buffer, uint64_t count)
+    const uint8_t *buffer, uint64_t count, uint32_t size)
 {
     while (*title) snapshot[off++] = (uint8_t)*title++;
-    uint32_t len = count < STREAM_BYTES ? (uint32_t)count : STREAM_BYTES;
+    uint32_t len = count < size ? (uint32_t)count : size;
     for (uint32_t i = 0; i < len; i++)
-        snapshot[off++] = buffer[(count - len + i) % STREAM_BYTES];
+        snapshot[off++] = buffer[(count - len + i) % size];
     return off;
 }
 
-int tb375fc_diag_flush(void)
+static int write_mrdump_block_retry(uint32_t lba, const void *in, int allow_sleep)
+{
+    int rc = tb375fc_ufs_write_mrdump_block(lba, in);
+    if (!allow_sleep) return rc;
+    /* Retry -TB375FC_UFS_BUSY (-2) by yielding CPU cleanly so APFS UFS owners finish. */
+    for (unsigned attempt = 0; rc == -2 && attempt < 40u; attempt++) {
+        tb375fc_diag_sleep_ms(5u);
+        rc = tb375fc_ufs_write_mrdump_block(lba, in);
+    }
+    return rc;
+}
+
+static int diag_flush_internal(int allow_sleep)
 {
     if (!__atomic_load_n(&enabled, __ATOMIC_ACQUIRE)) return -(int)tb375fc_diag_last_error();
     if (!try_lock(&io_lock)) return -(int)TB375FC_DIAG_BUSY;
@@ -443,21 +627,22 @@ int tb375fc_diag_flush(void)
         return -(int)TB375FC_DIAG_BUSY;
     }
     uint64_t count = total + log_total;
-    int wrapped = total > STREAM_BYTES || log_total > STREAM_BYTES;
-    uint32_t len = snapshot_stream(0, "--- console ---\n", ring, total);
-    len = snapshot_stream(len, "\n--- msgbuf ---\n", log_ring, log_total);
+    int wrapped = total > CON_BYTES || log_total > MSG_BYTES || gpu_total > GPU_BYTES;
+    uint32_t len = snapshot_stream(0, "--- console ---\n", ring, total, CON_BYTES);
+    len = snapshot_stream(len, "\n--- msgbuf ---\n", log_ring, log_total, MSG_BYTES);
+    len = snapshot_stream(len, "\n--- gpu ---\n", gpu_ring, gpu_total, GPU_BYTES);
     unlock(&ring_lock); irq_restore(irq);
 
-    uint64_t now = ticks(), deadline = now + frequency;
+    uint64_t now = ticks();
     uint32_t next = seq + 1u, base = MRD_LBA + LOG_BLOCK + (next & 1u) * SLOT_BLOCKS;
     uint32_t previous_error = __atomic_load_n(&error_code, __ATOMIC_RELAXED);
     zero(bounce, BLOCK);
-    int result = write_block(base, deadline); /* invalidate target, keep other slot intact */
+    int result = write_mrdump_block_retry(base, bounce, allow_sleep); /* invalidate target, keep other slot intact */
     for (uint32_t off = 0; !result && off < len; off += BLOCK) {
         zero(bounce, BLOCK);
         uint32_t n = len - off < BLOCK ? len - off : BLOCK;
         for (uint32_t i = 0; i < n; i++) bounce[i] = snapshot[off + i];
-        result = write_block(base + 1u + off / BLOCK, deadline);
+        result = write_mrdump_block_retry(base + 1u + off / BLOCK, bounce, allow_sleep);
     }
     if (!result) {
         zero(bounce, BLOCK);
@@ -470,12 +655,22 @@ int tb375fc_diag_flush(void)
         put32(bounce + 40, (uint32_t)count); put32(bounce + 44, (uint32_t)(count >> 32));
         put32(bounce + 48, (uint32_t)boot_counter); put32(bounce + 52, (uint32_t)(boot_counter >> 32));
         put32(bounce + 56, previous_error); put32(bounce + 60, crc32(bounce, 60));
-        result = write_block(base, deadline); /* only now is this slot a valid record */
+        result = write_mrdump_block_retry(base, bounce, allow_sleep); /* only now is this slot a valid record */
     }
     if (!result) { seq = next; __atomic_store_n(&error_code, 0u, __ATOMIC_RELAXED); }
     last_flush = ticks();
     unlock(&io_lock);
     return result;
+}
+
+int tb375fc_diag_flush(void)
+{
+    return diag_flush_internal(0);
+}
+
+int tb375fc_diag_flush_sleepable(void)
+{
+    return diag_flush_internal(1);
 }
 
 int tb375fc_diag_vm_ready(void)
@@ -488,12 +683,24 @@ int tb375fc_diag_vm_ready(void)
      * early virtual space before STARTUP_SUB_KMEM (osfmk/arm/io_map.c). */
     hci = ml_io_map(UFS_PA, 0x3000u);
     if (!hci) return fail(TB375FC_DIAG_NOT_READY);
+    uintptr_t mapped_fb = ml_io_map(FB_PA, FB_MAP_BYTES);
+    if (mapped_fb) {
+        fb_va = mapped_fb;
+        for (uint32_t r = 0; r < FB_ROWS; r++) fb_clear_row(r, FB_BG);
+        fb_col = 0;
+        fb_row = 0;
+        /* Replay buffered early boot stages before arm_vm_init */
+        uint64_t n = total < CON_BYTES ? total : CON_BYTES;
+        for (uint64_t i = 0; i < n; i++) {
+            fb_putc_locked((char)ring[(total - n + i) % CON_BYTES]);
+        }
+    }
     if (!dma_extent(list, sizeof(list), &list_pa) ||
         !dma_extent(command, sizeof(command), &command_pa) ||
         !dma_extent(bounce, sizeof(bounce), &bounce_pa)) return fail(TB375FC_DIAG_DMA);
     __atomic_store_n(&error_code, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&enabled, 1u, __ATOMIC_RELEASE);
-    append("[tbdiag] ", "VM ready; mrdump recorder enabled", 1);
+    append("[tbdiag] ", "VM ready; FB console + mrdump recorder enabled", 1);
     return tb375fc_diag_flush();
 }
 

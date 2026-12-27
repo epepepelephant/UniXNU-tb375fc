@@ -1,0 +1,13 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4385,6 +4385,9 @@
+ static bool
+ native_sandbox_grant(IOService * service)
+ {
++	if (service->getProperty("NativeSandboxGrantAll") == kOSBooleanTrue) {
++		return true;
++	}
+ 	OSString * list = OSDynamicCast(OSString, service->getProperty("NativeSandboxGrantProcess"));
+ 	char name[17] = {};
+ 	if (!list) {

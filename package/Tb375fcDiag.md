@@ -11,7 +11,7 @@ callbacks preserve text without replacing the existing console.
   the recorder's lock, transfer list and DMA buffer. It must not take over the
   controller independently.
 - Diagnostic writes are restricted to two reserved TBKL slots inside mrdump:
-  LUN2 base block 31170552, relative slots 64000 and 64009, nine 4096-byte blocks
+  LUN2 base block 62410744, relative slots 64000 and 64009, nine 4096-byte blocks
   each. The root adapter itself exposes no storage writes.
 - Each slot is committed header-last with length and CRC checks. This detects
   incomplete records; it does not promise power-failure atomicity.

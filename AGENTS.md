@@ -52,7 +52,7 @@ Read this README and the following UniXNU documentation before changing the port
 - Device access is read-only until the operator explicitly approves unlocking and
   flashing. Scripts and CI never flash a device or write a tablet partition.
 - On the device, the UFS diagnostic recorder is the only controller owner and
-  writes only its two reserved TBKL slots in `mrdump` (LUN2 base block 31170552,
+  writes only its two reserved TBKL slots in `mrdump` (LUN2 base block 62410744 (8+256 sdc81 mrdump),
   slots 64000 and 64009, 9 x 4096-byte blocks each). The owner-root adapter is
   read-only and bounds its LUN2 window.
 - Vendor firmware, Apple IPSW members, extracted kernelcaches, Data seeds, SDKs,

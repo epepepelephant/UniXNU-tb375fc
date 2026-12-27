@@ -22,12 +22,19 @@ Device repository for porting [UniXNU](https://github.com/UniXNU/UniXNU) to the
   `0x40000000`, BootShim, DisplayFix, Keypad, UniXNUDxe, DarwinBoot). CI
   overlays it onto a pinned Mu-Silicium `964a886f` + Mu_Basecore `7e2a44a`
   checkout to build `SILICIUM_UEFI.fd` and a Plan A `boot.img`.
-- The board currently configures the **Plan B-62m** payload window
-  (`[payload] size_mib = 62`, `[bootimg.image] ramdisk_max_bytes = 65011712`).
-  The macOS 27.3 `kernel.macho` is about 136 MiB, so the `kernel-seed-payload`
-  job cannot produce a payload inside 62 MiB: switch the macOS override to the
-  UEPL 192 MiB window (`size_mib = 192`, `ramdisk_max_bytes = 199229440`) or
-  reduce the payload before running that job.
+- The macOS 27.3 profile uses the **UEPL-LZMA** payload transport
+  (`[os_overrides."macos-27.3-26C5035r".payload] size_mib = 256`,
+  `[bootimg] max_image_bytes = 67108864`, `[bootimg.image] ramdisk_max_bytes =
+  75497472`): BootShim + the 8 MiB FD + a gzip/LZMA container of the 256 MiB
+  FAT payload behind the FD at `0x40800150`, decoded by `uefi-tb375fc/` into
+  `0xC0000000`. The base iPadOS profile keeps the Plan B-62m window.
+- macOS 27.3 device drivers from `sdljwk/tb375fc-unixnu-ci` (`macos27`,
+  `c5512c0`) are merged: `package/macos-gop` (GOP display/EDID), `macos-eth`
+  (en0 TimeSync), `macos-power` (battery/backlight), `touch-m4` (NT36532 HID),
+  `mali-m5` (CSF/AGX/VDEC), and the shared UFS transport, persistent Data
+  store and diagnostic recorder adapted to the 8+256 GiB partition layout.
+  Touch/GPU stay behind `touch=1..4` / `mali=4` boot arguments; see
+  `NOTICE.md` for source, licenses and local changes.
 
 ## Repository layout
 
@@ -76,18 +83,21 @@ do not edit it.
 ## CI
 
 `.github/workflows/macos27.yml` runs only on manual `workflow_dispatch` and has
-three independent jobs:
+these jobs:
 
-- `kernel-seed-payload` (`macos-26`): builds `kernel.macho`, `payload.img` and
-  `data.dbr` (`./unixnu build kernel payload --os macos-27 --init-data`).
-- `userdata` (`macos-26`): builds `userdata-root.img`, compresses it
-  (`zstd --sparse`), splits it into 1536 MiB chunks and encrypts each chunk
-  separately.
-- `firmware-bootimg` (`ubuntu-24.04`): clones pinned Mu-Silicium `964a886f`
+- `firmware-fd` (`ubuntu-24.04`): clones pinned Mu-Silicium `964a886f`
   and Mu_Basecore `7e2a44a`, overlays the embedded `uefi-tb375fc/` platform
-  package, builds `SILICIUM_UEFI.fd` with `./unixnu build firmware --uefi
-  "$UEFI_DIR"` and packs a Plan A `boot.img` (no payload ramdisk) with
-  `./unixnu bootimg --uefi "$UEFI_DIR" --ramdisk none`.
+  package and builds `SILICIUM_UEFI.fd` plus the device tree, published as an
+  encrypted artifact for `kernel-seed-payload`.
+- `kernel-seed-payload` (`macos-26`): builds `kernel.macho`, `payload.img` and
+  `data.dbr` (`./unixnu build kernel payload --os macos-27 --init-data`), then
+  packs `boot.img` with `ci/make-bootimg-uepl.py` (UEPL-LZMA container).
+- `userdata` (`macos-26` or the `runner_userdata` fallback): builds
+  `userdata-root.img`, compresses it (`zstd --sparse`), splits it into 1536 MiB
+  chunks and encrypts each chunk separately.
+- `firmware-bootimg` (`ubuntu-24.04`): builds the FD and a payload-less
+  Plan A `boot.img` for bring-up; the payload boot image comes from
+  `kernel-seed-payload`.
 
 Required repository secrets:
 

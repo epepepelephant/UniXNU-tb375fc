@@ -51,17 +51,21 @@ anchor = manifest.public_anchor(kit / 'root-key/owner-public.pem')
 anchor_source = OUT / 'root_anchor.c'
 anchor_source.write_text('#include <stdint.h>\nconst uint8_t verified_root_key[] = {' +
     ','.join(str(b) for b in anchor) + '};\n')
+osx = OUT / 'macos-target.h'
+osx.write_text('#include <TargetConditionals.h>\n#undef TARGET_OS_OSX\n#define TARGET_OS_OSX 1\n')
 includes = ['-I', str(OUT / 'headers/include'), '-I', str(kit),
     '-I', str(verified_root / 'include'), '-I', str(ROOT / 'drivers/RamBlock'),
-    '-I', str(ROOT / '.cache/xnu-work/osfmk'), '-DNATIVE_VERIFIED_POLICY_HANDOFF=1']
+    '-I', str(ROOT / '.cache/xnu-work/osfmk'), '-DNATIVE_VERIFIED_POLICY_HANDOFF=1',
+    '-include', str(osx)]
 objcopy = shutil.which('llvm-objcopy') or '/opt/homebrew/opt/llvm/bin/llvm-objcopy'
 objects = []
 ram = ROOT / 'drivers/RamBlock/NativeRamBlock.cpp'
-for path in [base, kit / 'Tb375fcUfs.cpp', ram, kit / 'SourceRootPolicies.cpp',
+for path in [base, kit / 'Tb375fcUfsTransport.c', kit / 'Tb375fcPersistStore.cpp',
+             kit / 'Tb375fcUfs.cpp', ram, kit / 'SourceRootPolicies.cpp',
              kit / 'SourceRootBinding.cpp', verified_root / 'src/verified_root.c',
              verified_root / 'adapters/xnu_crypto.c', anchor_source]:
     obj = OUT / (path.stem + '.o')
-    flags = ['-Wno-error'] if path == base else []
+    flags = ['-Wno-error'] if path in (base, kit / 'Tb375fcUfsTransport.c', kit / 'Tb375fcPersistStore.cpp') else []
     compile_record = c_record if path.suffix == '.c' else record
     command = build.compile_command(compile_record, path, obj, includes, flags)
     (OUT / (path.stem + '.command.json')).write_text(json.dumps(command, indent=2))
@@ -79,6 +83,7 @@ for path in [base, kit / 'Tb375fcUfs.cpp', ram, kit / 'SourceRootPolicies.cpp',
 archive = OUT / 'libTb375fcStorage.a'
 archive.unlink(missing_ok=True)
 subprocess.run(['xcrun', 'ar', 'rcs', str(archive), *objects], check=True)
+(ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf').unlink(missing_ok=True)
 (OUT / 'report.json').write_text(json.dumps({'archive': str(archive), 'headers': header_report,
     'reference': 'UniXNU/scripts/build-sheng-source-storage.py; UniXNU-sheng/package/SourceStorage.cpp',
     'readonly': True, 'per_block_verification': True,
