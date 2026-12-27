@@ -81,30 +81,36 @@ def main():
     gop_mod = load_helper("tb375fc_gop_defer", device / "scripts/build-tb375fc-macos-gop.py")
 
     objs: list[Path] = []
+    compiled_sources: list[Path] = []
+
+    def compile(src: Path, rec, obj: Path, includes: list[Path], extra: list[str] | None = None):
+        compile_one(build_mod, rec, src, obj, includes, extra)
+        compiled_sources.append(src)
+
     # 1. Ethernet (en0)
     eth_o = out / "Tb375fcEthernet.o"
-    compile_one(build_mod, cxx_rec, device / "package/macos-eth/Tb375fcEthernet.cpp", eth_o, eth_inc)
+    compile(device / "package/macos-eth/Tb375fcEthernet.cpp", cxx_rec, eth_o, eth_inc)
     objs.append(eth_o)
 
     # 2. Power / Battery / Charger / Backlight
     pwr_o = out / "Tb375fcPower.o"
-    compile_one(build_mod, cxx_rec, device / "package/macos-power/Tb375fcPower.cpp", pwr_o, pwr_inc)
+    compile(device / "package/macos-power/Tb375fcPower.cpp", cxx_rec, pwr_o, pwr_inc)
     objs.append(pwr_o)
 
     # 3. Touch (MT6897 SPI2 + NT36532 + EINT9 + macOS IOHIDDevice runtime adoption)
     for cname in ("Mt6897Spi.c", "Nvt36532Protocol.c"):
         co = out / (Path(cname).stem + ".o")
-        compile_one(build_mod, c_rec, device / "package/touch-m4" / cname, co, touch_inc)
+        compile(device / "package/touch-m4" / cname, c_rec, co, touch_inc)
         objs.append(co)
     for cppname in ("Tb375fcTouchProbe.cpp", "Tb375fcTouchHidMacos.cpp"):
         co = out / (Path(cppname).stem + ".o")
-        compile_one(build_mod, cxx_rec, device / "package/touch-m4" / cppname, co, touch_inc, ["-DTB375FC_MACOS27=1"])
+        compile(device / "package/touch-m4" / cppname, cxx_rec, co, touch_inc, ["-DTB375FC_MACOS27=1"])
         objs.append(co)
 
     # 4. Mali-G615 CSF GPU + VDEC + Runtime AGXAccelerator (26C5035r)
     mali_o = out / "Tb375fcMaliDriver.o"
-    compile_one(
-        build_mod, cxx_rec, device / "package/mali-m5/Tb375fcMaliDriver.cpp", mali_o, mali_inc,
+    compile(
+        device / "package/mali-m5/Tb375fcMaliDriver.cpp", cxx_rec, mali_o, mali_inc,
         ["-DTb375fcMaliUserClient=AGXDeviceUserClient"],
     )
     mali_late = out / "Tb375fcMaliDriver.late.o"
@@ -112,13 +118,31 @@ def main():
     objs.append(mali_late)
     for cppname in ("Tb375fcMaliProbeGlue.cpp", "Tb375fcAgxAccelMacos.cpp"):
         co = out / (Path(cppname).stem + ".o")
-        compile_one(build_mod, cxx_rec, device / "package/mali-m5" / cppname, co, mali_inc)
+        compile(device / "package/mali-m5" / cppname, cxx_rec, co, mali_inc)
         objs.append(co)
 
     # 5. Desktop Bootstrap (starts en0 -> Display -> Touch + Mali GPU)
     boot_o = out / "Tb375fcMacosBootstrap.o"
-    compile_one(build_mod, cxx_rec, device / "package/macos-gop/Tb375fcMacosBootstrap.cpp", boot_o, boot_inc)
+    compile(device / "package/macos-gop/Tb375fcMacosBootstrap.cpp", cxx_rec, boot_o, boot_inc)
     objs.append(boot_o)
+
+    # Hidden weak defaults for weak_import declarations of the archive's sources.
+    # A strong definition in this archive wins, so symbols already provided by
+    # another service object (ethernet/touch/mali probes) are skipped.
+    stub_text, stub_symbols, stub_skipped = gop_mod.weak_import_defaults(
+        [(path, path.read_text()) for path in compiled_sources])
+    stub_source = out / "WeakDefaults.cpp"
+    stub_source.write_text(stub_text)
+    if stub_symbols:
+        stub_obj = out / "WeakDefaults.o"
+        stub_includes = [
+            out, device / "package",
+            device / "package/macos-eth", device / "package/macos-power",
+            device / "package/touch-m4", device / "package/macos-gop",
+            device / "package/mali-m5", *xnu_inc,
+        ]
+        compile_one(build_mod, cxx_rec, stub_source, stub_obj, stub_includes)
+        objs.append(stub_obj)
 
     subprocess.run(["xcrun", "ar", "rcs", str(archive), *map(str, objs)], check=True)
     digest = sha(archive)

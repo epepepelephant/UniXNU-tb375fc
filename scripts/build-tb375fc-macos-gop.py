@@ -25,6 +25,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
@@ -61,6 +62,138 @@ def helper(name, path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def weak_import_defaults(sources):
+    """Hidden weak defaults for the weak_import declarations of compiled sources.
+
+    Adapted from UniXNU scripts/build-sheng-source-storage.py weak_defaults().
+    On arm64e the authenticated pointer of an undefined weak import fails the
+    kernel link, so each archive provides weak hidden defaults for the
+    weak_import declarations of its own compiled sources. Strong definitions in
+    the same archive win; hidden visibility keeps the defaults archive-local.
+    C++ declarations carry `extern "C"` and may span several lines. `sources`
+    is an iterable of (path, text). Returns (stub source text, generated
+    symbol names, {skipped symbol: defining source path}).
+    """
+    def strip_comments(text):
+        return re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)
+
+    def declarations(text):
+        stripped = strip_comments(text)
+        pattern = re.compile(
+            r'\bextern\s*(?:"C"\s+)?(?:[^;{}]|\[[^\]]*\])*?'
+            r'__attribute__\s*\(\(\s*weak_import\s*\)\)\s*;', re.S)
+        found = []
+        for match in pattern.finditer(stripped):
+            raw = match.group(0).strip()
+            decl = re.sub(r'^extern\s*(?:"C"\s+)?', '', raw)
+            decl = re.sub(r'\s*__attribute__\s*\(\(\s*weak_import\s*\)\)\s*;$', '', decl)
+            decl = ' '.join(decl.split())
+            call = re.match(r'^(.*?[\s*])([A-Za-z_]\w*)\s*\((.*)\)$', decl)
+            if call and '(*' not in decl.split(call.group(2))[0]:
+                name = call.group(2)
+            else:
+                variable = re.search(r'([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*$', decl)
+                if not variable:
+                    raise SystemExit(f'Cannot parse weak_import declaration: {decl}')
+                name = variable.group(1)
+            found.append((name, decl))
+        return found
+
+    def defines(text, name):
+        stripped = strip_comments(text)
+        function = re.compile(
+            r'(?m)^[ \t]*(?:extern\s+"C"\s+)?'
+            r'(?:__attribute__\s*\(\([^)]*\)\)\s*)*'
+            r'[A-Za-z_][^;{}()\n]*?\b' + re.escape(name) +
+            r'\s*\([^;{}]*\)\s*(?:__attribute__\s*\(\([^)]*\)\)\s*)?\{')
+        if function.search(stripped):
+            return True
+        variable = re.compile(
+            r'(?m)^[ \t]*(?:static\s+)?(?:const\s+)?(?:volatile\s+)?'
+            r'[A-Za-z_][\w\s\*]*?\b' + re.escape(name) +
+            r'\s*(?:\[[^\]]*\])?\s*(?:=[^;]*)?;')
+        return bool(variable.search(stripped))
+
+    source_items = [(Path(path), text) for path, text in sources]
+    declared = {}
+    for path, text in source_items:
+        for name, decl in declarations(text):
+            if name not in declared:
+                declared[name] = (path, decl)
+            elif declared[name][1] != decl:
+                raise SystemExit(
+                    f'Conflicting weak_import declarations for {name}: '
+                    f'{declared[name][1]!r} vs {decl!r}')
+    generated, skipped = {}, {}
+    for name, (path, decl) in declared.items():
+        owner = next((other for other, text in source_items if defines(text, name)), None)
+        if owner is not None:
+            skipped[name] = str(owner)
+        else:
+            generated[name] = decl
+
+    includes, seen_includes = [], set()
+    for _, text in source_items:
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith('#include') and stripped not in seen_includes:
+                seen_includes.add(stripped)
+                includes.append(stripped)
+
+    decl_text = '\n'.join(generated.values())
+    structs, seen_structs = [], set()
+    for _, text in source_items:
+        for match in re.finditer(r'(?m)^[ \t]*struct\s+([A-Za-z_]\w*)\s*\{', text):
+            name = match.group(1)
+            if name in seen_structs or not re.search(r'\b' + re.escape(name) + r'\b', decl_text):
+                continue
+            brace = text.find('{', match.start())
+            depth, end = 0, brace
+            while end < len(text):
+                if text[end] == '{':
+                    depth += 1
+                elif text[end] == '}':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                end += 1
+            if end >= len(text) or not text[end + 1:].lstrip().startswith(';'):
+                continue
+            structs.append(text[match.start():end + 1].strip() + ';')
+            seen_structs.add(name)
+
+    lines = [
+        '// Generated hidden weak defaults for weak_import declarations; see',
+        '// scripts/build-tb375fc-macos-gop.py weak_import_defaults().',
+        '#pragma clang diagnostic push',
+        '#pragma clang diagnostic ignored "-Wc23-extensions"',
+        *includes,
+    ]
+    if structs:
+        lines += [''] + structs
+    lines.append('')
+    lines.append('extern "C" {')
+    for name, decl in generated.items():
+        call = re.match(r'^(.*?[\s*])([A-Za-z_]\w*)\s*\((.*)\)$', decl)
+        if call and call.group(2) == name and '(*' not in decl.split(name)[0]:
+            ret = call.group(1).strip()
+            compact = ret.replace(' ', '')
+            if compact == 'void':
+                body = ''
+            elif compact == 'int':
+                body = ' return -1;'
+            elif compact in ('constchar*', 'char*'):
+                body = ' return "";'
+            else:
+                body = ' return 0;'
+            lines.append(f'__attribute__((weak, visibility("hidden"))) {decl} {{{body} }}')
+        else:
+            lines.append(f'__attribute__((weak, visibility("hidden"))) {decl};')
+    lines.append('}')
+    lines.append('#pragma clang diagnostic pop')
+    return '\n'.join(lines) + '\n', sorted(generated), skipped
 
 
 def defer_constructor(obj, late, init):
@@ -536,7 +669,8 @@ def main():
     generate_abi_header(output / 'OriginalLegacyFramebufferABI.h', abi)
     (output / 'NativeLegacyRequest.h').write_text(transform_request_header(gop_dir / 'NativeLegacyRequest.h'))
     gen_display = output / DISPLAY_SOURCE
-    gen_display.write_text(transform_display(gop_dir / DISPLAY_SOURCE))
+    gen_display_text = transform_display(gop_dir / DISPLAY_SOURCE)
+    gen_display.write_text(gen_display_text)
 
     pkg_gop = device / 'package/macos-gop'
     includes = [
@@ -640,6 +774,35 @@ def main():
         target.check_object(obj.read_bytes(), source.name)
         objects.append(obj)
 
+    # Weak imports of the compiled sources (including the generated
+    # NativeLegacyDisplay.cpp and GopDisplaySupport.cpp) need hidden weak
+    # defaults: on arm64e the linker fails on an undefined weak import. Skip
+    # symbols the archive already defines (e.g. GopDisplaySupport.cpp defines
+    # the Adreno fence hooks strongly).
+    compiled_sources = [
+        (gen_display, gen_display_text),
+        (pkg_gop / 'GopDisplayStart.cpp', (pkg_gop / 'GopDisplayStart.cpp').read_text()),
+        (pkg_gop / 'GopDisplaySupport.cpp', (pkg_gop / 'GopDisplaySupport.cpp').read_text()),
+        (output / 'GopDisplayTraits.cpp', (output / 'GopDisplayTraits.cpp').read_text()),
+    ]
+    stub_text, stub_symbols, stub_skipped = weak_import_defaults(compiled_sources)
+    stub_source = output / 'WeakDefaults.cpp'
+    stub_source.write_text(stub_text)
+    if stub_symbols:
+        stub_obj = output / 'WeakDefaults.o'
+        command = adapter.compile_command(
+            cpp_record, stub_source, stub_obj, includes,
+            ['-DNATIVE_LEGACY_MACOS=1', '-Wno-error'])
+        command = ['--target=arm64e-apple-ios27.0' if str(v).startswith('--target=') else v
+                   for v in command]
+        result = subprocess.run(command, cwd=cpp_record['directory'], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        (output / 'WeakDefaults.log').write_text(result.stdout)
+        if result.returncode:
+            raise SystemExit(f'{stub_source.name}:\n{result.stdout[-8000:]}')
+        target.check_object(stub_obj.read_bytes(), stub_source.name)
+        objects.append(stub_obj)
+
     # No definition and no reference to any original class symbol may survive.
     undefined = subprocess.check_output(['xcrun', 'nm', '-gU', *map(str, objects)], text=True)
     for original in ('IOMobileFramebufferLegacy', 'IOMobileFramebuffer', 'IOAVElement',
@@ -672,6 +835,8 @@ def main():
                                 for name, value in sorted(ioservice_diversity.items())},
         'rebound_slots': list(REBOUND_SLOTS),
         'surface_accessors': report.get('surface_accessors', {}),
+        'weak_default_symbols': stub_symbols,
+        'weak_default_skipped': sorted(stub_skipped),
         'objects_sha256': {o.name: sha(o) for o in objects},
     }, indent=2) + '\n')
 
