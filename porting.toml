@@ -32,6 +32,7 @@ findings = [
   "The 2026-12-27 read-only stock collection confirmed the device identity, MT6897/MT8792 hardware, 8 GiB/256 GiB SKU, slot _a, locked green bootloader and the by-name partition layout (sdc1..82, sdc80 userdata). Several /proc and /sys files were permission denied without root and remain pending measurements.",
   "The fixed upstream templates are present as AGENTS.md, local.toml.example, porting.toml, scripts/package.sh (verbatim main template, sha256 7ff59d035f76c21bd63e91610ab0987ffe3c7cd87cd6a8f82494c0621fb4c9de), .github/workflows/porting-record.yml and proprietary-files.txt.",
   "board.toml has no [package] unixnu or [package.defconfig] table yet, so the verbatim scripts/package.sh cannot run unixnu release until the owner adds those board.toml inputs; this is recorded as a limit and next action rather than editing the script.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "All source pins resolve; unixnu status shows the intended profiles, overrides and patch order; tree shows kits/tb375fc with the board package.",
@@ -82,7 +83,8 @@ findings = [
   "Payload size_mib is 62 (Plan B-62m window behind BootShim + 8 MiB FD, 0x40800150..0x44601000) with ramdisk_max_bytes 65011712; the collected LK evidence about an outer vendor_boot FAT near 35 MiB applies only to the separate vendor_boot route, which this platform tree does not use. The macOS 27.3 kernel.macho is about 136 MiB, so the macOS payload needs the UEPL 192 MiB route (or compression) before CI kernel-seed-payload can succeed.",
   "The board uses use_contiguous_hint=0 to avoid the arm_vm_init hint assertion seen with the default on this board, and vmm-present/sleep-disabled to avoid Apple PMGR waits; these are ADT inputs rather than driver workarounds.",
   "macos27.yml exposes a runner_userdata choice (macos-26 arm64 default; macos-15-intel fallback when GitHub hosted arm64 macOS capacity is unavailable) for the userdata job; the firmware-bootimg job runs on ubuntu-24.04 and the kernel-seed-payload job stays on macos-26.",
-  "board.toml now selects the UEPL-LZMA payload window (macOS override payload size_mib 256, bootimg max_image_bytes 64 MiB, ramdisk_max_bytes 72 MiB) because the raw 136-200 MiB macOS 27.3 payload exceeds the 62 MiB Plan B window and boot_a 64 MiB; the UEFI tree decodes UEPL at 0xC0000000 with the vendored LZMA decoder and firmware-fd produces the FD/DTB artifact consumed by kernel-seed-payload (see payload-size-resolution.md evidence in the local project records)."
+  "board.toml now selects the UEPL-LZMA payload window (macOS override payload size_mib 256, bootimg max_image_bytes 64 MiB, ramdisk_max_bytes 72 MiB) because the raw 136-200 MiB macOS 27.3 payload exceeds the 62 MiB Plan B window and boot_a 64 MiB; the UEFI tree decodes UEPL at 0xC0000000 with the vendored LZMA decoder and firmware-fd produces the FD/DTB artifact consumed by kernel-seed-payload (see payload-size-resolution.md evidence in the local project records).",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "The firmware volume builds with UniXNU, DarwinBoot, the payload volume driver, UniXNURamDiskDxe, DiskIoDxe and FAT support, and boots into the UniXNU menu.",
@@ -132,6 +134,7 @@ findings = [
   "The device FDT and /proc/cpuinfo agree on the 4+4 big.LITTLE topology and GICv3 layout; the embedded SoC DTSI records the same values as the original 16.5 TB375FC route.",
   "The generic ArmCpu component covers GICv3 and the architected timer and is usable on MT6897 without a MediaTek-specific interrupt controller; CPU frequency scaling and idle/thermal policy are not yet implemented.",
   "The kernel command line and ADT set use_contiguous_hint=0 and vmm-present/sleep-disabled as platform workarounds; they are documented in board.toml comments and must be rechecked against each new kernel baseline.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "Every enabled CPU reaches its entry checkpoint and timer/IPI handling works on each enabled CPU.",
@@ -178,6 +181,8 @@ findings = [
   "The DTS memory node intentionally describes only the contiguous range owned by the UEFI memory map; the ADT generator takes one contiguous range and the board's reserved holes must be handled by the payload/DTB policy rather than this node.",
   "The 2026-12-27 collection could not read /proc/iomem, /proc/device-tree/model and /proc/device-tree/chosen/bootargs due to permission denial; the 8 GiB size and meminfo remain the confirmed inputs.",
   "No SMMU/IOMMU ownership or peripheral DMA policy is implemented yet; GPU, Wi-Fi and display bring-up will need DMA windows and cache policy recorded here.",
+  "The UEPL-LZMA payload layout changes board.toml memory inputs: boot_a carries BootShim plus the 8 MiB FD plus the UEPL container, the UEFI stack moves to 0x45001000, STAGE_ADDR moves to 0x47B00000, payload Reserve is 72 MiB and the UEPL decode window is 256 MiB at 0xC0000000; these must be confirmed against the device UEFI memory map after unlock.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "All handoff regions are accounted for and each enabled DMA engine accesses its allocated range with the documented cache policy.",
@@ -224,6 +229,7 @@ findings = [
   "README.md records physical-device results: UEFI to XNU, mounting a genuine 24A446 RestoreRamDisk APFS volume read-only through the verified root adapter, and positive/negative owner-root authentication tests (accepted valid root; rejected wrong UUID, corrupted block and damaged RSA signature).",
   "The device tests used an isolated 232 MiB recovery fixture, not a production OS/SystemOS layout; persistent Data is still RAM-backed and no production userdata resize/APFS partition has been created.",
   "package/Tb375fcDiag.md notes the older diagnostic integration reached root-device selection on hardware, but the newer shared READ(10) path and IOKit publication require separate validation.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "Host: UFSHCI register, clock, PHY and link facts match the board inventory; register/clock/link and SMMU facts are recorded.",
@@ -274,6 +280,7 @@ findings = [
   "The 2026-12-27 collection could not read /proc/device-tree/chosen/atag,videolfb, /sys/class/graphics/fb0 or dmesg; the panel variant and LCM string remain unresolved and both Tianma and BOE firmware files are present in /vendor/firmware.",
   "The panel is dual-DSI (DSI0 plus DSI1 slave) and runs at 120 Hz in the stock system; the logical desktop orientation is rotated 270 degrees (installOrientation 3), which must be reflected in display timing and touch mapping.",
   "Community liimagination reports a 120 Hz native display on TB375FC, but its repository has no top-level license; treat its hardware facts as reference and implement with compatible sources.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "A known frame appears with correct geometry and colors, then userland presentation and backlight controls work.",
@@ -323,6 +330,7 @@ findings = [
   "The stock read-only collection showed only event0 mtk-kpd and the Lenovo pen devices by name; touch event nodes 1-7 were permission denied and no novatek IRQ line appeared in /proc/interrupts output, so the driver binding and interrupt delivery are not independently confirmed yet.",
   "The generic Novatek/HID components in the catalog are coupled to Qualcomm GENI SPI and cannot be selected as-is for MTK SPI2; an MTK transport and board integration are required.",
   "Community liimagination reports working touch and pen on TB375FC, including 120 Hz display integration; its facts are used as reference only.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "Touches map to the display, simultaneous contacts keep stable IDs, release events arrive, and buttons produce expected HID reports.",
@@ -371,6 +379,7 @@ findings = [
   "The firmware file was readable in the read-only collection and its SHA-256 and size are pinned; no driver currently consumes it.",
   "The upstream component catalog has no MediaTek/Mali GPU component; the Qualcomm Adreno740/AdrenoMetal path cannot be reused.",
   "Community liimagination demonstrates NativeMetal-on-Mali-G615 at 120 Hz on TB375FC, but has no top-level license; Ken-u/Mali and Ken-u/MaliMetal provide permissively licensed bases.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "GPU submissions complete, mapping/fence handling is correct, a known image renders, and the selected Metal client presents it.",
@@ -420,6 +429,7 @@ findings = [
   "The collected GIC lines show wlan0 at 921/645 and BTCVSD_ISR_Handle at 929; the community hardware evidence also lists BT SPI 924/646/923, so the complete BT interrupt map must be verified on the device.",
   "Wi-Fi/BT firmware and calibration files must stay in local .cache/firmware; MAC addresses observed in getprop must not be committed.",
   "Community liimagination reports Wi-Fi 6 and Bluetooth working on TB375FC, but has no top-level license; use only facts and permissively licensed code for any implementation.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "Scanning, association, address configuration and sustained receive/transmit traffic pass with the selected firmware.",
@@ -461,6 +471,7 @@ findings = [
   "The 2026-12-27 read-only collection identifies the unit as the Wi-Fi-only SKU: ro.odm.lenovo.tablet=wifi and ro.boot.version=WiFi, and the by-name list (sdc1..82) contains no modem_a/modem_b or other modem partition.",
   "No SIM state or cellular data session was observed; telephony properties present in the generic MTK property set do not indicate fitted cellular hardware on this variant.",
   "This port targets the Wi-Fi-only TB375FC PRC unit; the cellular area is outside scope.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "The record states that the board has no fitted modem, so no cellular component, firmware, SIM identity or data session is required for this port.",
@@ -504,6 +515,7 @@ findings = [
   "The read-only collection could not read /proc/asound/cards and many sysfs entries without root; route topology, DAI format and speaker mapping are unresolved.",
   "The board kernel patch series contains sheng audio addon/amp patches, but no board audio driver or firmware consumption exists yet.",
   "Community liimagination reports four-speaker audio working on TB375FC; its repository has no top-level license and is used as a hardware fact reference only.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "Each declared route carries the selected audio format through playback or capture and handles start/stop correctly.",
@@ -550,6 +562,7 @@ findings = [
   "The board currently disables sleep in the ADT because the Apple root power domain is not available and launchd blocked on the Image4 ignition blob; the bootstrap is not expected to support suspend/resume yet.",
   "No PMIC, regulator, charger, battery or thermal component exists in the catalog for MediaTek; a board power service must be written or adapted from a permissively licensed source.",
   "The 33 thermal zones and 17 CPU cooling/thermal zones show thermal management will require board-specific mapping before desktop use.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "Declared power controls and battery readings match observations; each claimed sleep/resume transition restores its dependent peripherals.",
@@ -598,6 +611,7 @@ findings = [
   "Firmware and boot images are built outside this CI (a Mu-Silicium tb375fcPkg checkout is still required via --uefi); the payload.img size_mib 192 budget and boot_a 64 MiB / vendor_boot outer FAT (~35 MiB) geometry remain to be validated in hardware.",
   "The bootstrap defconfig uses prelinked crypto bootstrap and an empty prelink regression policy because the 27.0.1 regression policy requires sheng display/HID components not present on TB375FC; this remains a packaging limitation for full desktop payloads.",
   "The payload size_mib 192 setting has not been reconciled with the reported LK vendor_boot outer FAT limit (~35 MiB) and must be checked before flashing; owned_memory_size and the macOS ADT values are candidates from the sheng profile and need TB375FC memory-map validation.",
+  "The payload size/window override and UEFI stack/memory-map change in board.toml (UEPL-LZMA 256 MiB, payload Reserve 72 MiB, stack 0x45001000, STAGE_ADDR 0x47B00000) was reviewed for this area; no source or LBA constants changed here by that update.",
 ]
 completion = [
   "macos27.yml kernel-seed-payload and userdata jobs succeed, artifacts unseal with the operator key, kernel and payload contain all declared inputs, and the boot image matches the bootloader format and size limit.",
@@ -646,6 +660,7 @@ findings = [
   "package/Tb375fcDiag.md warns that the earlier integration reached root-device selection on hardware, while the newer shared READ(10) path and IOKit publication still require separate validation; a successful build is not a successful mount.",
   "The stock read-only collection shows that non-root access is sufficient for identity, DT node names, interrupts, by-name and many getprop values, but denied for /proc/device-tree model/bootargs/videolfb, dmesg, /proc/iomem, /proc/partitions, /proc/asound/cards, input events 1-7, /sys/class/graphics and firmware contents.",
   "Diagnostic slots overwrite previous records per experiment and have CRC/incomplete-record detection but no power-failure atomicity; the recorder must remain the sole UFS owner while the read-only root adapter shares its transport.",
+  "CI diagnostics now include ci/make-bootimg-uepl.py and the UEPL boot container: the firmware-fd job publishes the FD/DTB artifact and kernel-seed-payload uses gh run download and seals boot.img/boot.json plus logs with the recipient certificate; log redaction and secret handling remain unchanged."
 ]
 completion = [
   "Each claimed milestone has a reproducible command, a matching source/image revision and an accessible result.",
