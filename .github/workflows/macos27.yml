@@ -38,9 +38,17 @@ on:
         description: "Extra cache key salt (optional)"
         type: string
         default: ""
+      runner_userdata:
+        description: "Runner label for the userdata job (macos-26 arm64; macos-15-intel fallback)"
+        type: choice
+        options: ["macos-26", "macos-15-intel", "macos-15"]
+        default: "macos-26"
 
 permissions:
   contents: read
+  # kernel-seed-payload downloads the open-source FD/DTB artifact of firmware-fd
+  # from the same run with gh run download.
+  actions: read
 
 concurrency:
   group: tb375fc-macos27-${{ github.ref }}-${{ inputs.job }}-${{ inputs.os }}
@@ -61,7 +69,136 @@ defaults:
     shell: bash
 
 jobs:
+  # Open-source UEFI firmware volume + compiled board DTB for the macOS payload
+  # job.  Neither file carries Apple or Lenovo proprietary data, so this one
+  # artifact is uploaded in plaintext (1 day) for the dependent job.
+  firmware-fd:
+    if: inputs.job == 'kernel-seed-payload' || inputs.job == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CLANG_BIN: /usr/bin/
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out UniXNU
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.framework_repository || 'UniXNU/UniXNU' }}
+          ref: ${{ inputs.framework_ref || env.FRAMEWORK_REVISION }}
+          path: UniXNU
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Check inputs
+        run: |
+          [ -f "device/configs/$DEFCONFIG" ] || { echo "::error::device/configs/$DEFCONFIG missing"; exit 1; }
+          for f in Platforms/Lenovo/tb375fcPkg/tb375fc.dsc Resources/Configs/tb375fc.toml \
+                   Resources/Scripts/mkbootimg.py BootShim/BootShim.S; do
+            [ -f "device/uefi-tb375fc/$f" ] || { echo "::error::device/uefi-tb375fc/$f missing"; exit 1; }
+          done
+          if [ -z "${{ inputs.framework_ref }}" ]; then
+            test "$(cat device/ci/framework-revision)" = "$FRAMEWORK_REVISION" || { echo "::error::ci/framework-revision mismatch"; exit 1; }
+            test "$(git -C UniXNU rev-parse HEAD)" = "$FRAMEWORK_REVISION" || { echo "::error::UniXNU checkout is not the pinned commit"; exit 1; }
+          fi
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential uuid-dev device-tree-compiler \
+            clang lld llvm nasm iasl mtools python3-venv
+          clang --version | head -1
+          lld-link --version | head -1
+          which llvm-lib llvm-rc llvm-objcopy llvm-nm dtc
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Clone pinned Mu-Silicium and Mu_Basecore (open source, not vendored)
+        run: |
+          UEFI_DIR="$RUNNER_TEMP/uefi-tb375fc"
+          EDK2_DIR="$RUNNER_TEMP/edk2-202511"
+          echo "UEFI_DIR=$UEFI_DIR" >> "$GITHUB_ENV"
+          echo "EDK2_DIR=$EDK2_DIR" >> "$GITHUB_ENV"
+          git clone --quiet --filter=blob:none https://github.com/Project-Silicium/Mu-Silicium.git "$UEFI_DIR"
+          git -C "$UEFI_DIR" checkout --quiet 964a886f3d1ad3f35137435b11287c8d6827437b
+          git -C "$UEFI_DIR" submodule update --init --depth 1 Common/Mu Common/Mu_OEM_Sample
+          git clone --quiet --filter=blob:none https://github.com/microsoft/mu_basecore.git "$EDK2_DIR"
+          git -C "$EDK2_DIR" checkout --quiet 7e2a44a7129856365a8d71eff83de38877b47e66
+          git -C "$EDK2_DIR" submodule update --init --depth 1 \
+            BaseTools/Source/C/BrotliCompress/brotli \
+            MdeModulePkg/Library/BrotliCustomDecompressLib/brotli \
+            MdePkg/Library/BaseFdtLib/libfdt \
+            MdePkg/Library/MipiSysTLib/mipisyst \
+            SecurityPkg/DeviceSecurity/SpdmLib/libspdm
+
+      - name: Overlay the embedded TB375FC platform package
+        run: |
+          cp -a device/uefi-tb375fc/Platforms/. "$UEFI_DIR/Platforms/"
+          cp -a device/uefi-tb375fc/Silicon/. "$UEFI_DIR/Silicon/"
+          cp -a device/uefi-tb375fc/Resources/. "$UEFI_DIR/Resources/"
+          cp -a device/uefi-tb375fc/BootShim/BootShim.S "$UEFI_DIR/BootShim/BootShim.S"
+          dtc -I dts -O dtb -i device/soc/mt6897/dts \
+            -o "$UEFI_DIR/Resources/DTBs/tb375fc.dtb" "$UEFI_DIR/Resources/DTBs/dts/tb375fc.dts"
+          ls -l "$UEFI_DIR/Resources/DTBs/tb375fc.dtb"
+
+      - name: Select profile
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_INPUT: ${{ inputs.os }}
+        run: |
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_INPUT"
+          python3 - "$GITHUB_ENV" "$OS_INPUT" <<'PY'
+          import sys
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser
+          from unixnu.config import Context
+          ctx = Context(parser().parse_args(['status', '-D', '../device', '--os', sys.argv[2]]))
+          with open(sys.argv[1], 'a') as out:
+              out.write(f"WORK_DIR={ctx.work}\n")
+          print(f"work dir: {ctx.work}")
+          PY
+
+      - name: Build the UEFI firmware volume and board DTB
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OS_INPUT: ${{ inputs.os }}
+        run: |
+          ./unixnu build firmware --os "$OS_INPUT" --uefi "$UEFI_DIR" --edk2 "$EDK2_DIR"
+          FD="$UEFI_DIR/Build/tb375fcPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+          DTB="$WORK_DIR/tree/build/tb375fc/tb375fc.dtb"
+          test -f "$FD"
+          test -f "$DTB"
+          mkdir -p "$RUNNER_TEMP/fd-out"
+          cp "$FD" "$RUNNER_TEMP/fd-out/SILICIUM_UEFI.fd"
+          cp "$DTB" "$RUNNER_TEMP/fd-out/tb375fc.dtb"
+          (cd "$RUNNER_TEMP/fd-out" && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          ls -l "$RUNNER_TEMP/fd-out"
+
+      - name: Upload the open-source firmware volume and board DTB
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb375fc-uefi-fd-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fd-out/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Cleanup firmware build trees
+        if: always()
+        run: |
+          rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/fd-out" \
+            "$RUNNER_TEMP/uefi-tb375fc" "$RUNNER_TEMP/edk2-202511" device/.cache/firmware
+
   kernel-seed-payload:
+    needs: firmware-fd
     if: inputs.job == 'kernel-seed-payload' || inputs.job == 'all'
     runs-on: macos-26
     timeout-minutes: 360
@@ -80,6 +217,19 @@ jobs:
           path: UniXNU
           submodules: recursive
           persist-credentials: false
+
+      - name: Download the open-source UEFI firmware volume and board DTB
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/uefi-fd"
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" \
+            -n "tb375fc-uefi-fd-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -D "$RUNNER_TEMP/uefi-fd"
+          ls -l "$RUNNER_TEMP/uefi-fd"
+          test -f "$RUNNER_TEMP/uefi-fd/SILICIUM_UEFI.fd"
+          test -f "$RUNNER_TEMP/uefi-fd/tb375fc.dtb"
+          echo "UEFI_FD=$RUNNER_TEMP/uefi-fd/SILICIUM_UEFI.fd" >> "$GITHUB_ENV"
+          echo "BOARD_DTB=$RUNNER_TEMP/uefi-fd/tb375fc.dtb" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -127,17 +277,18 @@ jobs:
           from unixnu.config import Context
           ctx = Context(parser().parse_args(['status', '-D', '../device', '--os', sys.argv[2]]))
           size_mib = int(ctx.board.get('payload', {}).get('size_mib', 192))
-          if 'macos' in ctx.work.parent.name and size_mib < 160:
+          container_limit = int(ctx.board.get('bootimg', {}).get('image', {}).get('ramdisk_max_bytes', 0))
+          if 'macos' in ctx.work.parent.name and (size_mib < 192 or container_limit < 64 * 1024 * 1024):
               raise SystemExit(
-                  f'::error::[payload] size_mib={size_mib} is the Plan B-62m window, but the macOS 27.3 '
-                  'kernel.macho alone is about 136 MiB. Before running this job switch the macOS '
-                  'override to the UEPL 192 MiB window ([os_overrides.\"macos-27.3-26C5035r\".payload] '
-                  'size_mib = 192 and [bootimg.image] ramdisk_max_bytes = 199229440), or compress the payload.')
+                  f'::error::macOS 27.3 payload needs the UEPL window: [payload] size_mib={size_mib} '
+                  f'(expected >= 192) and [bootimg.image] ramdisk_max_bytes={container_limit} '
+                  '(expected >= 64 MiB for the compressed UEPL transport behind the FD).')
           with open(sys.argv[1], 'a') as out:
               out.write(f"WORK_DIR={ctx.work}\n")
               out.write(f"OS_DIR={ctx.work.parent.name}\n")
               out.write(f"OS_BUILD={ctx.board.get('ipsw', {}).get('build', '')}\n")
-          print(f"work dir: {ctx.work}; OS build: {ctx.board.get('ipsw', {}).get('build', '')}; payload size_mib {size_mib}")
+          print(f"work dir: {ctx.work}; OS build: {ctx.board.get('ipsw', {}).get('build', '')}; "
+                f"payload size_mib {size_mib}; transport limit {container_limit}")
           PY
 
       - name: Key the encrypted cache
@@ -198,10 +349,32 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
           ls -l "$WORK_DIR/kernel" "$WORK_DIR/payload" "$WORK_DIR/runtime"
 
-      - name: Seal outputs (kernel, payload, seed)
+      - name: Build UEPL-LZMA boot.img (BootShim + FD + 256 MiB payload window)
+        id: bootimg
+        if: steps.build.outcome == 'success'
+        run: |
+          LLVM_DIR="$(brew --prefix llvm)/bin"
+          test -x "$LLVM_DIR/clang" && test -x "$LLVM_DIR/llvm-objcopy" && test -x "$LLVM_DIR/llvm-nm"
+          python3 device/ci/make-bootimg-uepl.py \
+            --device "$GITHUB_WORKSPACE/device" \
+            --fd "$UEFI_FD" \
+            --payload "$WORK_DIR/payload/payload.img" \
+            --dtb "$BOARD_DTB" \
+            --out "$WORK_DIR/boot/boot.img" \
+            --boot-json "$WORK_DIR/boot/boot.json" \
+            --llvm-bin "$LLVM_DIR"
+          test -f "$WORK_DIR/boot/boot.img"
+          test -f "$WORK_DIR/boot/boot.json"
+          ls -l "$WORK_DIR/boot/boot.img" "$WORK_DIR/boot/boot.json"
+
+      - name: Seal outputs (kernel, payload, seed, boot.img)
         id: seal
         if: steps.build.outcome == 'success'
         run: |
+          extra=()
+          if [ -f "$WORK_DIR/boot/boot.img" ] && [ -f "$WORK_DIR/boot/boot.json" ]; then
+            extra+=(--file "boot/boot.img=$WORK_DIR/boot/boot.img" --file "boot/boot.json=$WORK_DIR/boot/boot.json")
+          fi
           python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
             --out "$RUNNER_TEMP/sealed" \
             --file "kernel/kernel.macho=$WORK_DIR/kernel/kernel.macho" \
@@ -210,7 +383,9 @@ jobs:
             --file "payload/payload.json=$WORK_DIR/payload/payload.json" \
             --file "runtime/data.dbr=$WORK_DIR/runtime/data.dbr" \
             --file "runtime/inputs.json=$WORK_DIR/runtime/inputs.json" \
-            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION"
+            "${extra[@]}" \
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION" \
+            --meta "payload_transport=uepl-lzma-256m"
 
       - name: Upload sealed outputs
         if: steps.seal.outcome == 'success'
@@ -300,13 +475,15 @@ jobs:
         if: always()
         env:
           RESULT: ${{ steps.build.outcome }}
+          BOOTIMG: ${{ steps.bootimg.outcome }}
           SEAL: ${{ steps.seal.outcome }}
         run: |
           {
-            echo "## TB375FC macOS 27.3 kernel-seed-payload: ${RESULT:-not-started}"
+            echo "## TB375FC macOS 27.3 kernel-seed-payload: ${RESULT:-not-started} (boot.img: ${BOOTIMG:-skipped})"
             echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
             echo "UniXNU: $FRAMEWORK_REVISION; Xcode 26.6; standard macos-26 runner."
             echo "Encrypted artifact: tb375fc-macos27-kernel-payload-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
+            echo "boot.img carries BootShim + 8 MiB FD + a UEPL-LZMA payload container (decoded at 0xC0000000, 256 MiB FAT)."
             echo "No IPSW, SDK or plaintext kernel is published; the build cache is stored only encrypted."
             echo "Build only: not a hardware test."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -315,12 +492,12 @@ jobs:
         if: always()
         run: |
           rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/kcache" \
-            "$RUNNER_TEMP/public-logs" device/.cache/firmware \
+            "$RUNNER_TEMP/public-logs" device/.cache/firmware "$RUNNER_TEMP/uefi-fd" \
             "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-*
 
   userdata:
     if: inputs.job == 'userdata' || inputs.job == 'all'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner_userdata || 'macos-26' }}
     timeout-minutes: 240
     steps:
       - name: Check out the device repository
