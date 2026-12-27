@@ -660,7 +660,7 @@ findings = [
   "package/Tb375fcDiag.md warns that the earlier integration reached root-device selection on hardware, while the newer shared READ(10) path and IOKit publication still require separate validation; a successful build is not a successful mount.",
   "The stock read-only collection shows that non-root access is sufficient for identity, DT node names, interrupts, by-name and many getprop values, but denied for /proc/device-tree model/bootargs/videolfb, dmesg, /proc/iomem, /proc/partitions, /proc/asound/cards, input events 1-7, /sys/class/graphics and firmware contents.",
   "Diagnostic slots overwrite previous records per experiment and have CRC/incomplete-record detection but no power-failure atomicity; the recorder must remain the sole UFS owner while the read-only root adapter shares its transport.",
-  "CI diagnostics now include ci/make-bootimg-uepl.py and the UEPL boot container: the firmware-fd job publishes the FD/DTB artifact and kernel-seed-payload uses gh run download and seals boot.img/boot.json plus logs with the recipient certificate; log redaction and secret handling remain unchanged."
+  "CI diagnostics now include ci/make-bootimg-uepl.py and the UEPL boot container: the firmware-fd job publishes the FD/DTB artifact and kernel-seed-payload uses gh run download and seals boot.img/boot.json plus logs with the recipient certificate; log redaction and secret handling remain unchanged; cleanup steps now chmod/chown tolerantly and ignore removal errors so a completed build is not marked failed by final temp cleanup."
 ]
 completion = [
   "Each claimed milestone has a reproducible command, a matching source/image revision and an accessible result.",

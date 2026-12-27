@@ -491,9 +491,11 @@ jobs:
       - name: Cleanup proprietary and plaintext inputs
         if: always()
         run: |
+          chmod -R u+w UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/kcache" \
+            "$RUNNER_TEMP/public-logs" device/.cache/firmware "$RUNNER_TEMP/uefi-fd" 2>/dev/null || true
           rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/kcache" \
             "$RUNNER_TEMP/public-logs" device/.cache/firmware "$RUNNER_TEMP/uefi-fd" \
-            "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-*
+            "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-* || true
 
   userdata:
     if: inputs.job == 'userdata' || inputs.job == 'all'
@@ -653,8 +655,10 @@ jobs:
       - name: Cleanup proprietary and plaintext inputs
         if: always()
         run: |
+          chmod -R u+w UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/public-logs" \
+            device/.cache/firmware 2>/dev/null || true
           rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/public-logs" \
-            device/.cache/firmware "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-*
+            device/.cache/firmware "$RUNNER_TEMP/userdata-root.img.zst" "$RUNNER_TEMP"/ud-part-* || true
 
   firmware-bootimg:
     if: inputs.job == 'firmware-bootimg' || inputs.job == 'all'
