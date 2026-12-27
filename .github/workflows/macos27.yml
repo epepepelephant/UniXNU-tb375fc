@@ -39,10 +39,10 @@ on:
         type: string
         default: ""
       runner_userdata:
-        description: "Runner label for the userdata job (macos-26 arm64; macos-15-intel fallback)"
+        description: "Runner pool for the userdata job: auto races macos-26/macos-15 arm64 and macos-26-intel/macos-15-intel; or pin one label"
         type: choice
-        options: ["macos-26", "macos-15-intel", "macos-15"]
-        default: "macos-26"
+        options: ["auto", "macos-26", "macos-26-intel", "macos-15", "macos-15-intel"]
+        default: "auto"
 
 permissions:
   contents: read
@@ -58,7 +58,6 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   UNIXNU_DEVICE: ${{ github.workspace }}/device
   DEFCONFIG: tb375fc_macos_defconfig
   FRAMEWORK_REVISION: e839161d2405ef2fcb4bea26ba72e6203aabc1bf
@@ -202,6 +201,8 @@ jobs:
     if: inputs.job == 'kernel-seed-payload' || inputs.job == 'all'
     runs-on: macos-26
     timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - name: Check out the device repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -499,7 +500,14 @@ jobs:
 
   userdata:
     if: inputs.job == 'userdata' || inputs.job == 'all'
-    runs-on: ${{ inputs.runner_userdata || 'macos-26' }}
+    strategy:
+      # GitHub-hosted macOS runner acquisition is intermittent: a queued job
+      # is cancelled after 15 minutes if no runner is assigned.  Race one leg
+      # per available macOS pool so any pool with capacity can finish the job.
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON((inputs.runner_userdata == '' || inputs.runner_userdata == 'auto') && '["macos-26","macos-26-intel","macos-15","macos-15-intel"]' || format('["{0}"]', inputs.runner_userdata)) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     steps:
       - name: Check out the device repository
@@ -533,6 +541,7 @@ jobs:
         run: |
           brew install openssl@3 blacktop/tap/ipsw zstd
           echo "OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
+          [ -x /usr/bin/aea ] || { echo "::error::/usr/bin/aea missing (AEA decryption needs macOS 12+)"; exit 1; }
           sw_vers; uname -m; df -h "$GITHUB_WORKSPACE"
 
       - name: Select profile and assemble the build tree
@@ -594,6 +603,10 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
+          # Matrix legs share one canonical artifact name; the userdata image
+          # is deterministic, so the last successful leg may replace an
+          # identical earlier upload instead of failing on the name.
+          overwrite: true
 
       - name: Redacted text logs
         id: logs
@@ -633,7 +646,7 @@ jobs:
         if: always() && steps.logs.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tb375fc-macos27-userdata-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: tb375fc-macos27-userdata-logs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runner }}
           path: ${{ runner.temp }}/public-logs/*.log
           retention-days: 7
           if-no-files-found: warn
@@ -647,8 +660,9 @@ jobs:
           {
             echo "## TB375FC macOS 27.3 userdata: ${RESULT:-not-started}"
             echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
-            echo "UniXNU: $FRAMEWORK_REVISION; standard macos-26 runner."
+            echo "UniXNU: $FRAMEWORK_REVISION; runner: ${{ matrix.runner }}."
             echo "Encrypted artifact: tb375fc-macos27-userdata-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
+            echo "Matrix legs share one canonical artifact name; check the sealed artifact list when another leg was not acquired."
             echo "No IPSW or plaintext userdata image is published; chunks are encrypted individually."
           } >> "$GITHUB_STEP_SUMMARY"
 
