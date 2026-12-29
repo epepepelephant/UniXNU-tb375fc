@@ -178,7 +178,10 @@ archives = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace",
             "build-libpthread-kernel.py", "component:RamBlock",
             "component:AppleKeyStoreState",
             "build-tb375fc-stubs.py", "build-tb375fc-storage.py",
-            "build-tb375fc-macos-gop.py", "build-tb375fc-macos-services.py"]
+            "build-tb375fc-macos-gop.py", "build-tb375fc-macos-services.py",
+            # 2026-12-29 audio / power-keys / USB-C host port. All three are inert without
+            # their boot-args (audio=N, keys=1, usb-host=N); see docs/port-audio-power-usb.md.
+            "build-tb375fc-audio.py", "build-tb375fc-pm.py", "build-tb375fc-usb.py"]
 
 [os_overrides."macos-27.3-26C5035r".components]
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot",
