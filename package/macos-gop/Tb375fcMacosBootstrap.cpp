@@ -14,6 +14,10 @@ extern "C" void native_tb710fu_gop_display_start(void) __attribute__((weak_impor
 extern "C" void tb375fc_ethernet_probe(void) __attribute__((weak_import));
 extern "C" void tb375fc_touch_probe(void) __attribute__((weak_import));
 extern "C" void tb375fc_mali_probe(void) __attribute__((weak_import));
+/* Wi-Fi / Bluetooth (package/wireless, package/bluetooth). Both drivers are inert
+ * unless the tb375fc-connsys / connsys / tb375fc-bt / bt boot-args enable them. */
+extern "C" void tb375fc_connsys_init(void) __attribute__((weak_import));
+extern "C" void tb375fc_bluetooth_probe(void) __attribute__((weak_import));
 
 namespace {
 
@@ -29,6 +33,14 @@ static void __attribute__((noreturn)) tb375fc_macos_desktop_thread(void *param _
 
     if (tb375fc_ethernet_probe) {
         tb375fc_ethernet_probe();
+    }
+    /* ConnSys after en0: the Wi-Fi engine binds its data plane to the en0 ifnet and
+     * Bluetooth waits for the shared ConnInfra/EMI windows. */
+    if (tb375fc_connsys_init) {
+        tb375fc_connsys_init();
+    }
+    if (tb375fc_bluetooth_probe) {
+        tb375fc_bluetooth_probe();
     }
     if (native_tb710fu_gop_display_start) {
         native_tb710fu_gop_display_start();
