@@ -384,17 +384,19 @@ evidence = [
 id = "gpu"
 status = "planned"
 components = []
-paths = ["proprietary-files.txt", "dts/**", "board.toml", "configs/**", "package/**", "scripts/*gpu*", "scripts/*mali*"]
+paths = ["proprietary-files.txt", "dts/**", "board.toml", "configs/**", "package/**", "gpu-addon/**", "scripts/*gpu*", "scripts/*mali*"]
 inputs = [
   "GPU from TB375FC hardware evidence: Mali-G615 MC5, GPU_ID 0xB8A31030, PAN_ARCH 11, 5 cores, CSF MCU v2.5, MMIO 0x13000000, GPUEB 0x13c00000, OPP0 1400 MHz, idle 265 MHz at 0.60 V; DT node mali@13000000 with operating-points-v2 and power domain links.",
   "Device collection confirms 13000000.mali, 13c00000.gpueb, 112000.gpu-fdvfs/gpu-qos, interrupts GICv3 616/617/618 (mali) and 620 (gpueb_mboxdev), ro.hardware.vulkan=mali, ro.hardware.egl=meow and graphics.gpu.profiler.support=true.",
   "Firmware from the 2026-12-27 collection: /vendor/firmware/mali_csffw.bin, 290816 bytes, SHA-256 4e41030636f730feef28e0dc00c98b9846beb5f98f0dc5836b616509f3d7d46c, pinned in proprietary-files.txt.",
   "No Mali component exists in the upstream components.toml; community sources Ken-u/Mali (BSD-2-Clause-Patent, Mali CSF kernel driver) and Ken-u/MaliMetal (BSD-2-Clause-Patent, PanVK/metal2vulkan/Metal) are the clean-license reference bases.",
+  "Metal user-space sources from liimagination/UniXNU-tb375fc @ f9488f91b54eb75d7fba26a50196ab9034852e4b (air-to-valhall, csf-mali-v11, NativeMaliMetalV2, the NativeMetal contracts, the VideoToolbox bridge and the PanVK Darwin shim) are vendored under gpu-addon/ with per-file SHA-256, SPDX and origin class in gpu-addon/SOURCES.sha256.",
 ]
 configuration = [
   "No GPU component or kit is selected in board.toml; configs/bootstrap_defconfig has no GPU driver or Metal payload configuration.",
   "proprietary-files.txt pins mali_csffw.bin for the gpu consumer; board.toml kernel_args and ADT do not yet carry GPU memory, power or firmware inputs.",
   "The SoC DTSI does not export a GPU node or GPU power/clock inputs yet.",
+  "gpu-addon/ is not wired into any build: board.toml [payload.runtime] gpu_addon stays false, no kernel argument sets mali= or gpu-addon=1, and no archive or defconfig entry references the directory.",
 ]
 procedure = [
   "Read the GPU guide; identify GPU/GMU generation, registers, interrupts, SMMU/DMA, power/clock and OPP values from the device DT and community evidence.",
@@ -411,6 +413,11 @@ findings = [
   "Re-enabled the macOS gop/services archives for the DEVELOPMENT kernel after the weak_import link failure: build-tb375fc-macos-gop.py and build-tb375fc-macos-services.py now generate hidden weak default definitions for weak_import declarations of their compiled sources (skipping symbols already defined in the same archive), and the board.toml macOS override archives plus configs/tb375fc_macos_defconfig force_load entries are restored; CI link verification is still pending.",
   "package/Tb375fcStubs.c now marks the native_legacy_panel_off provider as weak hidden so the GopFramebuffer definition in the macos-gop archive wins, matching the macOS 27.3 gop/services link graph; weak_import defaults live in the gop/services archives and embedded firmware headers are excluded from the generated WeakDefaults translation unit.",
   "macOS payload kernel_args now configure the three read-only UFS root windows on GPT #85 macos (tbroot=1 tb_unverified=1 and tbroot/tbsys/tbapp _lba/_blocks/_uuid from the SHNGROOT v1 manifest and profile [root] APFS volume UUIDs) so native_source_storage_start publishes OS/SystemOS/App; tb_unverified=1 is the kernel's documented UUID-gated fallback because the signed RootPolicies hash tables (OS alone 3,538,432*32 B = 113.2 MB) cannot fit 64 MiB boot_a and the kernel cannot read userdata .vroot tables; CI must rebuild boot.img/boot_a for the new command line (441 B < 1000 B).",
+  "The kernel side is already complete for a Metal client: package/mali-m5/Tb375fcMaliDriver.cpp (4854 lines, MIT) brings up GPUEB, OPP, mali_csffw, AS0 and GLB_PING, publishes the panthor-compatible Tb375fcMali IOUserClient with 15 selectors plus the VDEC selectors 20..25, pins WindowServer to slot 0, multiplexes the other hardware slots with CSG suspend/resume, answers CS_TILER_OOM and sets NativeSandboxGrantAll; Tb375fcAgxAccelMacos.cpp publishes IOAccelerator/IOAcceleratorES with MetalPluginName=NativeAdrenoMetal. It runs only with mali=4 and needs a user-space bundle.",
+  "Licence finding on the user-space sources: 23 of the 40 vendored files share 21%-100% of their lines with UniXNU/NativeMetal (BSD-2-Clause-Patent) although the copies carry an MIT SPDX line; rust/metal-plan/examples/emit_layer8a_batch.rs is byte-identical to the upstream BSD-2-Clause-Patent file except for that line. The derived files are therefore handled as BSD-2-Clause-Patent (repository LICENSE) with the MIT line kept as the downstream author's statement; the 16 original files and the Mesa v11.xml stay MIT. Details in gpu-addon/NOTICE.additions.md.",
+  "The Rust crates (metal-plan, native-metal-mali-ffi, backend-xnu-mali, schema/rust) are not vendored: no per-file SPDX, no repository-level LICENSE, only a Cargo.toml license field of MIT. metal-plan (85%-100%), native-metal-mali-ffi (76%) and schema/rust (95%-100%) are NativeMetal derivatives, backend-xnu-mali (4%-18%) is mostly original. The builder reads them from a pinned --upstream checkout instead.",
+  "gpu-addon/tools/build-gpu-addon.py (from sdljwk/tb375fc-unixnu-ci @ c5512c019aa7f03c955eb12af07cbfffbbaeb43a, BSD-2-Clause-Patent) is the existing macOS 27 builder for the pure NativeMetal-on-Mali bundle: it builds Mesa 85fda3b3 for arm64e-apple-macos15.0, air-to-valhall, csf-mali-v11 and the Rust FFI, applies 32 targeted macOS edits to NativeMaliMetalV2.mm, links with ci/Tb375fcMacos27Tunings.mm and ci/macos15-metal4-compat.h, rewrites the Rust PAC boundary, signs ad hoc with 4096-byte pages and writes trust.json. It has never been run in this repository.",
+  "The pinned framework revision e839161d installs a GPU addon only below /private/var/ngpu and unions it over /System/Library/Extensions; macOS 27.3 needs the plugin at /Library/GPUBundles on the real Data volume, and a union over /System/Library/Extensions leaves WindowServer without a Metal device (IOGPU trusted-bundle check). Bundle delivery is a separate kernel or seed item.",
 ]
 completion = [
   "GPU submissions complete, mapping/fence handling is correct, a known image renders, and the selected Metal client presents it.",
@@ -418,13 +425,15 @@ completion = [
   "GPU memory/DMA windows and cache policy are documented in the memory area.",
 ]
 limits = [
-  "No Mali kernel driver, GPU firmware loader, power management or Metal frontend is integrated.",
-  "GPU DMA/SMMU windows and GPU power domain votes are not implemented or captured.",
-  "No device-verified GPU result exists for this repository.",
+  "No Metal user-space bundle is built, packed or installed: gpu_addon is false, the Rust crates and Mesa are external inputs, and the bundle builder has not been run here.",
+  "The vendored user-space sources are unmodified upstream copies; the macOS 27 edits of NativeMaliMetalV2.mm exist only inside the builder and are unverified on hardware.",
+  "GPU DMA/SMMU windows and GPU power domain votes are not captured from the device.",
+  "No device-verified GPU result exists for this repository; nothing under gpu-addon/ has been compiled or run on this host.",
 ]
 next_action = [
-  "Vendor or adapt Ken-u/Mali for MT6897 GPUEB/OPP0/power/clock and add the build recipe and firmware consumption from .cache/firmware.",
-  "Capture the GPU DT node and power/clock controls after root to fill the board inputs, then verify firmware startup and PanVK submission on the device.",
+  "Run gpu-addon/tools/build-gpu-addon.py --platform macos on a macOS runner with a pinned liimagination checkout and Mesa 85fda3b3, and check the vendored tree with gpu-addon/tools/check-mali-metal.py.",
+  "Decide how the bundle reaches /Library/GPUBundles on the Data volume (a kernel patch that writes addon names below Library/ to /Library, or a Data seed entry) before enabling gpu_addon and gpu-addon=1.",
+  "On the device, bring up the kernel side first (mali=1..3, then mali=4) and read GPU_ID, SHADER_PRESENT, GLB_PING and the fault counters before any user-space bundle is attempted.",
 ]
 evidence = [
   { kind = "source", reference = "proprietary-files.txt", result = "mali_csffw.bin 290816 bytes with SHA-256 4e41030636f730feef28e0dc00c98b9846beb5f98f0dc5836b616509f3d7d46c for consumer gpu." },
