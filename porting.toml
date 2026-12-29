@@ -97,6 +97,7 @@ findings = [
   "package/Tb375fcStubs.c now marks the native_legacy_panel_off provider as weak hidden so the GopFramebuffer definition in the macos-gop archive wins, matching the macOS 27.3 gop/services link graph; weak_import defaults live in the gop/services archives and embedded firmware headers are excluded from the generated WeakDefaults translation unit.",
   "macOS payload kernel_args now configure the three read-only UFS root windows on GPT #85 macos (tbroot=1 tb_unverified=1 and tbroot/tbsys/tbapp _lba/_blocks/_uuid from the SHNGROOT v1 manifest and profile [root] APFS volume UUIDs) so native_source_storage_start publishes OS/SystemOS/App; tb_unverified=1 is the kernel's documented UUID-gated fallback because the signed RootPolicies hash tables (OS alone 3,538,432*32 B = 113.2 MB) cannot fit 64 MiB boot_a and the kernel cannot read userdata .vroot tables; CI must rebuild boot.img/boot_a for the new command line (441 B < 1000 B).",
   "Wi-Fi/Bluetooth port: package/wireless and package/bluetooth carry only source and firmware placeholder manifests (Tb375fcWifiFirmware.h, Tb375fcBtFirmware.h) with zero vendor bytes; firmware is staged post-build into /usr/local/firmware/mt6897 from the user's own device and hashed in proprietary-files.txt, and scripts/build-tb375fc-wireless.py builds the kernel archive.",
+  "The Stage 0 merge (feat/stage0) changes ci/finalize-boot-a.py (adds LZ4 legacy kernel-field support for the combined Android+macOS boot image) and adds ci/make-bootimg-stage0.py plus stage0/ sources; the existing 34 MB UEPL boot.img path and the vbmeta relocation/AVBf layout are unchanged.",
 ]
 completion = [
   "The firmware volume builds with UniXNU, DarwinBoot, the payload volume driver, UniXNURamDiskDxe, DiskIoDxe and FAT support, and boots into the UniXNU menu.",
@@ -660,7 +661,7 @@ evidence = [
 id = "packaging"
 status = "implemented"
 components = ["XnuPrelink", "DarwinBoot"]
-paths = ["scripts/**", "configs/**", "patches/**", "soc/mt6897/patches/**", "board.toml", "ci/**", ".github/workflows/**", "README.md"]
+paths = ["scripts/**", "configs/**", "patches/**", "soc/mt6897/patches/**", "board.toml", "ci/**", ".github/workflows/**", "README.md", "stage0/**", "gpu-addon/**"]
 inputs = [
   "XNU xnu-12377.121.6 pinned at ac9718fb1af618d5ce8678d0dc6e8a58f252216f through the OS profile and unixnu.lock; framework pinned at e839161d2405ef2fcb4bea26ba72e6203aabc1bf by ci/framework-revision; Apple clang Xcode 26.6 on macos-26 is required for arm64e.",
   "IPSW inputs come from the selected OS profile (macos-27.3-26C5035r) and are fetched from Apple by the build; UNIXNU_UNIQUE_CHIP_ID is an 8-hex-digit platform seed baked into images and never stored in the repository; UNIXNU_LAB_PASSWORD is a repository secret; the Data seed is created by ./unixnu build kernel payload --os macos-27 --init-data in the kernel-seed-payload job.",
@@ -692,6 +693,7 @@ findings = [
   "macOS payload kernel_args now configure the three read-only UFS root windows on GPT #85 macos (tbroot=1 tb_unverified=1 and tbroot/tbsys/tbapp _lba/_blocks/_uuid from the SHNGROOT v1 manifest and profile [root] APFS volume UUIDs) so native_source_storage_start publishes OS/SystemOS/App; tb_unverified=1 is the kernel's documented UUID-gated fallback because the signed RootPolicies hash tables (OS alone 3,538,432*32 B = 113.2 MB) cannot fit 64 MiB boot_a and the kernel cannot read userdata .vroot tables; CI must rebuild boot.img/boot_a for the new command line (441 B < 1000 B).",
   "Wi-Fi/Bluetooth port: the macOS override archives gain scripts/build-tb375fc-wireless.py producing build/tb375fc-wireless/libTb375fcWireless.a (force-loaded by configs/tb375fc_macos_defconfig); the archive defers its metaclass constructor, invalidates the kernel link input on change and generates hidden weak defaults for its own weak_import declarations.",
   "2026-12-29: the macOS override archives append build-tb375fc-audio.py, build-tb375fc-pm.py and build-tb375fc-usb.py and configs/tb375fc_macos_defconfig appends the matching force_load entries for build/tb375fc-audio/libTb375fcAudio.a, build/tb375fc-pm/libTb375fcPm.a and build/tb375fc-usb/libTb375fcUsb.a; all three scripts reuse the compile record of build-tb375fc-macos-services.py, defer_constructor for the ShengAudio metaclass constructor and weak_import_defaults for hidden weak defaults, and write a link-input stamp like the existing service archives. scripts/build-tb375fc-audio-hal.py is a host-side (macOS + Xcode) tool and is not part of the kernel build. CI has not compiled or linked any of the three archives yet.",
+  "The Stage 0 merge (feat/stage0) changes ci/finalize-boot-a.py (adds LZ4 legacy kernel-field support for the combined Android+macOS boot image) and adds ci/make-bootimg-stage0.py plus stage0/ sources; the existing 34 MB UEPL boot.img path and the vbmeta relocation/AVBf layout are unchanged.",
 ]
 completion = [
   "macos27.yml kernel-seed-payload and userdata jobs succeed, artifacts unseal with the operator key, kernel and payload contain all declared inputs, and the boot image matches the bootloader format and size limit.",
@@ -720,7 +722,7 @@ evidence = [
 id = "diagnostics"
 status = "implemented"
 components = ["DarwinBoot"]
-paths = ["package/Tb375fcDiag.*", "patches/xnu-12377/tb375fc-diag-hooks.patch", "patches/xnu-12377/tb375fc-msgbuf-tap.patch", "patches/xnu-12377/tb375fc-user-trace.patch", "scripts/build-tb375fc-stubs.py", "ci/**", ".github/workflows/**", "unixnu.lock", "AGENTS.md"]
+paths = ["package/Tb375fcDiag.*", "patches/xnu-12377/tb375fc-diag-hooks.patch", "patches/xnu-12377/tb375fc-msgbuf-tap.patch", "patches/xnu-12377/tb375fc-user-trace.patch", "scripts/build-tb375fc-stubs.py", "ci/**", ".github/workflows/**", "unixnu.lock", "AGENTS.md", "stage0/**", "gpu-addon/**"]
 inputs = [
   "Boot diagnostics inputs: board.toml [payload] kernel_args -v serial=3 debug=0x14e -enable_kprintf_spam use_contiguous_hint=0; no physical serial console is exposed on the tablet, so UEFI GOP/framebuffer, AdvancedLogger/QR and the UFS diagnostic recorder are the log paths.",
   "TB375FC diagnostic transport package/Tb375fcDiag.c, Tb375fcDiagGlue.c and Tb375fcDiag.h: the recorder is the only UFS controller owner, shares its lock/DMA buffer with the read-only root adapter, and writes only two reserved TBKL slots in mrdump (LUN2 base block 62410744 (8+256 sdc81 mrdump), relative slots 64000 and 64009, 9 x 4096-byte blocks each) committed header-last with length and CRC checks.",
@@ -748,6 +750,7 @@ findings = [
   "The userdata disk exhaustion (OSError 28 while writing the 16.27 GiB SHNGROOT image on a 44 GiB-free macos-15 runner) is fixed by ci/prefetch-userdata-aea.py dropping each .aea archive right after decryption (keeping .json records), skipping unixnu fetch, and deleting out/ipsw, the raw image after zstd and the zstd stream after split; both macOS jobs install the pinned ipsw release archive directly and use preinstalled openssl@3/zstd to avoid Homebrew source builds on Intel. kernel-seed-payload races macos-26 and macos-26-intel with overwrite: true and runner-suffixed logs; the Intel leg uses preinstalled llvm@20 plus source-built dtc 1.7.2.",
   "package/Tb375fcStubs.c now marks the native_legacy_panel_off provider as weak hidden so the GopFramebuffer definition in the macos-gop archive wins, matching the macOS 27.3 gop/services link graph; weak_import defaults live in the gop/services archives and embedded firmware headers are excluded from the generated WeakDefaults translation unit.",
   "scripts/build-tb375fc-macos-gop.py and build-tb375fc-macos-services.py generate weak hidden defaults for weak_import symbols (excluding *_embedded.h includes from WeakDefaults.cpp) and package/Tb375fcStubs.c marks native_legacy_panel_off weak so the GopFramebuffer definition wins.",
+  "The Stage 0 merge (feat/stage0) changes ci/finalize-boot-a.py (adds LZ4 legacy kernel-field support for the combined Android+macOS boot image) and adds ci/make-bootimg-stage0.py plus stage0/ sources; the existing 34 MB UEPL boot.img path and the vbmeta relocation/AVBf layout are unchanged.",
 ]
 completion = [
   "Each claimed milestone has a reproducible command, a matching source/image revision and an accessible result.",
