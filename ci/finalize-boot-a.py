@@ -27,10 +27,11 @@ from a repository secret; see docs/boota-finalize.md):
       --boot boot.img --vbmeta stock-091-vbmeta.bin \\
       --out boot_a-tb375fc.img
 
-Output checks: 67,108,864 bytes, Android v4 header/kernel fields, gzip kernel
-stream + appended DTB, relocated vbmeta byte-identical to stock, AVBf fields
-and AVB0 magic at the footer target.  An optional JSON report records sizes
-and SHA-256 digests.
+Output checks: 67,108,864 bytes, Android v4 header/kernel fields, the kernel
+field (gzip + optional appended DTB, or the LZ4 legacy stream
+ci/make-bootimg-stage0.py writes), relocated vbmeta byte-identical to stock,
+AVBf fields and AVB0 magic at the footer target.  An optional JSON report
+records sizes and SHA-256 digests.
 
 SPDX-License-Identifier: BSD-2-Clause-Patent
 """
@@ -53,6 +54,10 @@ PAGE_SIZE = 4096
 BOOT_MAGIC = b'ANDROID!'
 DTB_MAGIC = b'\xd0\x0d\xfe\xed'
 ALIGNMENT = 4096
+# ci/make-bootimg-stage0.py writes an LZ4 legacy kernel field (the format the
+# stock 091 kernel uses); the stock image uses 8 MiB blocks.
+LZ4_LEGACY_MAGIC = b'\x02\x21\x4c\x18'
+LZ4_LEGACY_BLOCK = 8 * 1024 * 1024
 
 
 def sha256(data):
@@ -119,7 +124,17 @@ def read_vbmeta_file(path):
 
 
 def check_boot_image(data, path):
-    """Validate the Android boot header and the gzip kernel stream + DTB."""
+    """Validate the Android boot header and the kernel field.
+
+    Two kernel fields are accepted:
+
+      gzip        the ci/make-bootimg-uepl.py output; an appended device tree
+                  is validated when present (the stock 091 image has none).
+      lz4-legacy  the ci/make-bootimg-stage0.py output (BootShim + FD + UEPL
+                  container + Stage 0 + stock Android Image).  Only the frame
+                  is walked here - the packer already verified the round trip
+                  and the embedded Image's SHA-256.
+    """
     if len(data) < PAGE_SIZE:
         raise SystemExit(f'{path}: {len(data)} bytes is smaller than one page')
     if data[:8] != BOOT_MAGIC:
@@ -138,8 +153,35 @@ def check_boot_image(data, path):
     if kernel_end > len(data):
         raise SystemExit(f'{path}: kernel field ends at {kernel_end:#x}, past image size {len(data):#x}')
     kernel = data[kernel_start:kernel_start + kernel_size]
+    signature_size = struct.unpack_from('<I', data, 1580)[0] if header_size >= 1584 else 0
+    info = {
+        'header_version': header_version,
+        'kernel_size': kernel_size,
+        'ramdisk_size': ramdisk_size,
+        'signature_size': signature_size,
+    }
+
+    if kernel[:4] == LZ4_LEGACY_MAGIC:
+        offset = 4
+        blocks = 0
+        while offset + 4 <= len(kernel):
+            size = struct.unpack_from('<I', kernel, offset)[0]
+            if size == 0 or size > LZ4_LEGACY_BLOCK:
+                raise SystemExit(f'{path}: LZ4 legacy block {blocks} has size {size:#x}')
+            if offset + 4 + size > len(kernel):
+                raise SystemExit(f'{path}: LZ4 legacy block {blocks} runs past the kernel field')
+            offset += 4 + size
+            blocks += 1
+        if offset != len(kernel):
+            raise SystemExit(f'{path}: {len(kernel) - offset} trailing bytes after the LZ4 legacy stream')
+        info['kernel_compression'] = 'lz4-legacy'
+        info['lz4_blocks'] = blocks
+        info['inflated_kernel_bytes'] = None
+        info['dtb_bytes'] = 0
+        return info
+
     if len(kernel) < 4 or kernel[:2] != b'\x1f\x8b':
-        raise SystemExit(f'{path}: kernel field is not a gzip stream')
+        raise SystemExit(f'{path}: kernel field is neither gzip nor LZ4 legacy')
     unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
     try:
         inflated = unpacker.decompress(kernel)
@@ -148,20 +190,16 @@ def check_boot_image(data, path):
     if not unpacker.eof:
         raise SystemExit(f'{path}: kernel gzip stream is truncated')
     trailing = unpacker.unused_data
-    if len(trailing) < 8 or trailing[:4] != DTB_MAGIC:
-        raise SystemExit(f'{path}: no appended DTB after the kernel gzip stream')
-    dtb_size = struct.unpack_from('>I', trailing, 4)[0]
-    if dtb_size != len(trailing):
-        raise SystemExit(f'{path}: DTB header says {dtb_size} bytes, {len(trailing)} appended')
-    signature_size = struct.unpack_from('<I', data, 1580)[0] if header_size >= 1584 else 0
-    return {
-        'header_version': header_version,
-        'kernel_size': kernel_size,
-        'ramdisk_size': ramdisk_size,
-        'signature_size': signature_size,
-        'inflated_kernel_bytes': len(inflated),
-        'dtb_bytes': len(trailing),
-    }
+    if trailing:
+        if len(trailing) < 8 or trailing[:4] != DTB_MAGIC:
+            raise SystemExit(f'{path}: bytes after the kernel gzip stream are not a device tree')
+        dtb_size = struct.unpack_from('>I', trailing, 4)[0]
+        if dtb_size != len(trailing):
+            raise SystemExit(f'{path}: DTB header says {dtb_size} bytes, {len(trailing)} appended')
+    info['kernel_compression'] = 'gzip'
+    info['inflated_kernel_bytes'] = len(inflated)
+    info['dtb_bytes'] = len(trailing)
+    return info
 
 
 def build_footer(footer_template, original_size, vb_off, vb_size):
