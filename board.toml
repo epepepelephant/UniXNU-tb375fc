@@ -178,7 +178,8 @@ archives = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace",
             "build-libpthread-kernel.py", "component:RamBlock",
             "component:AppleKeyStoreState",
             "build-tb375fc-stubs.py", "build-tb375fc-storage.py",
-            "build-tb375fc-macos-gop.py", "build-tb375fc-macos-services.py"]
+            "build-tb375fc-macos-gop.py", "build-tb375fc-macos-services.py",
+            "build-tb375fc-wireless.py"]
 
 [os_overrides."macos-27.3-26C5035r".components]
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot",

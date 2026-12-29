@@ -25,10 +25,16 @@
 #include <ptrauth.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/kpi_mbuf.h>
 
 #include "Tb375fcEthernetSlots.h"
 
 extern kmod_info_t g_kernel_kmod_info;
+
+/* Wi-Fi data plane (package/wireless/Tb375fcWifiEthBridge.cpp). Weak import: with
+ * the wireless archive absent, or with connsys disabled, en0 keeps its current
+ * dummy behaviour (TX frames are dropped, link stays up for TimeSync). */
+extern "C" int tb375fc_wifi_eth_tx(const uint8_t *frame, uint32_t len) __attribute__((weak_import));
 
 namespace {
 
@@ -175,6 +181,15 @@ IOReturn eth_disable(void *self, void *)
 uint32_t eth_outputPacket(void *self, void *mbuf, void *)
 {
     if (mbuf) {
+        if (tb375fc_wifi_eth_tx) {
+            const size_t pkt_len = mbuf_pkthdr_len(static_cast<mbuf_t>(mbuf));
+            if (pkt_len >= 14 && pkt_len <= 1600) {
+                uint8_t buf[1600];
+                if (mbuf_copydata(static_cast<mbuf_t>(mbuf), 0, pkt_len, buf) == 0) {
+                    (void)tb375fc_wifi_eth_tx(buf, static_cast<uint32_t>(pkt_len));
+                }
+            }
+        }
         typedef void (*FreePktFn)(void *, void *, uint32_t);
         FreePktFn freePkt = familySlot<FreePktFn>(kSlotFreePacket);
         freePkt(self, mbuf, 0);
@@ -412,5 +427,24 @@ extern "C" void tb375fc_ethernet_probe(void)
         printf("TB375FC Ethernet: worker started\n");
     } else {
         printf("TB375FC Ethernet: worker spawn failed\n");
+    }
+}
+
+/* Link-state hook for the ConnSys Wi-Fi data plane (package/wireless).
+ * Called by Tb375fcWifiEthBridge.cpp after a successful join / on disconnect so
+ * DHCP is retriggered exactly like liimagination's Tb375fcDummyEth does. */
+extern "C" void tb375fc_ethernet_set_link(bool up, uint64_t speed_bps)
+{
+    Tb710fuEthObj *obj = gActiveController;
+    if (!obj) {
+        return;
+    }
+    typedef bool (*SetLinkFn)(void *, uint32_t, const void *, uint64_t, void *);
+    SetLinkFn setLink = familySlot<SetLinkFn>(kSlotSetLinkStatus);
+    if (up) {
+        setLink(obj, kIONetworkLinkValid | kIONetworkLinkActive, nullptr,
+                speed_bps ? speed_bps : 1000000000ULL, nullptr);
+    } else {
+        setLink(obj, kIONetworkLinkValid, nullptr, 0ULL, nullptr);
     }
 }
