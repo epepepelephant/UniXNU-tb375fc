@@ -36,6 +36,15 @@
 #include <net/kpi_interface.h>
 #include <sys/kpi_mbuf.h>
 
+/*
+ * mbuf type for data packets (XNU bsd/sys/mbuf.h enum value); the wireless
+ * archive compiles against osfmk/libkern includes only, so the BSD-side
+ * enum is not reachable and we declare the numeric value locally.
+ */
+#ifndef MT_DATA
+#define MT_DATA 1
+#endif
+
 extern "C" {
 
 typedef int (*tb375fc_eth_tx_cb_t)(const uint8_t *frame, uint32_t len);
