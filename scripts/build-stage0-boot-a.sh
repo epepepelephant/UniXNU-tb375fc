@@ -236,6 +236,11 @@ print(f'   vbmeta           : {final["vbmeta_size"]} B @ {final["vbmeta_offset"]
       f'{final["partition_size"] - footer:#x}')
 print(f'   partition margin : {free_tail} B ({free_tail / mib:.2f} MiB) free after the vbmeta '
       f'(payload container may grow by about that much)')
+if free_tail < 4 * mib:
+    print(f'\x1b[31m   MARGIN RED LINE: {free_tail / mib:.2f} MiB < 4 MiB (no-menu finalize floor); menu builds must keep >= 6 MiB\x1b[0m', file=sys.stderr)
+if free_tail < 6 * mib:
+    print(f'\x1b[31m   MARGIN FAIL: partition margin {free_tail / mib:.2f} MiB < 6 MiB menu threshold (no-menu red line is 4 MiB)\x1b[0m', file=sys.stderr)
+    raise SystemExit('partition margin below the 6 MiB menu threshold')
 print(f'   DRAM margin      : inflated {inflated} B ({inflated / mib:.2f} MiB), limit '
       f'{packed["inflated_limit"]:#x} -> {inflated_margin} B ({inflated_margin / mib:.2f} MiB) left')
 print(f'   stock Image      : {packed["android_image_bytes"]} B, sha256 {packed["android_image_sha256"]}')

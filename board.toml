@@ -241,6 +241,16 @@ kernel_args = ["-v", "serial=3", "debug=0x14e", "use_contiguous_hint=0", "vc-tex
                # --owner-trust-cache <trust> on a local copy whose gpu_addon is set to true; it stays
                # false here so CI never builds the framework's own Adreno plugin.
                "gpu-addon=1", "mali=4"]
+# ---- tb_unverified=1 threat model (accepted risk, 2026-12-30) ----
+# tb_unverified=1 means the three root windows carry NO integrity proof: any tampered byte inside
+# them is served to XNU as-is. The accepted defence is host-side only: nothing writes the macos
+# partition except the operator host (write-gate allowlist in Tb375fcUfs.cpp + per-image sha256 in
+# ready-to-flash-kit.md), and the no-tbroot control image (args minus tbroot=1 and the three
+# windows) is the revoke path. The signed-RootPolicies variant below is the eventual replacement.
+# ---- no-GPU conservative fallback (commented; 30-second manual swap) ----
+# For a boot that leaves the whole GPU addon path untouched, delete the "gpu-addon=1", "mali=4"
+# line above. The resulting args are the eea7872-era 22-item set: the Mali bundle and its trust
+# CDHash stop being installed and the desktop sidecar addon from the CI payload takes over.
 # ---- optional signed-RootPolicies variant; NOT enabled, the defaults above stay in force ----
 # Prerequisites (all of them, otherwise the kernel panics at "signed policy handoff rejected"):
 #   * package/SourceRootPolicies.cpp with the header-only path (reads the bare hash table from the
