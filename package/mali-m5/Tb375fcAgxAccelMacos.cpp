@@ -10,15 +10,23 @@
 
 extern "C" {
 
-void tb375fc_vdec_init_async(void) {}
-bool tb375fc_vdec_get_m1_status(struct Tb375fcVdecM1Status *out) { (void)out; return false; }
-int32_t tb375fc_vdec_query(struct Tb375fcVdecQueryOut *out) { (void)out; return -1; }
-int32_t tb375fc_vdec_open(void *owner, const struct Tb375fcVdecOpenIn *in, struct Tb375fcVdecOpenOut *out) { (void)owner; (void)in; (void)out; return -1; }
-int32_t tb375fc_vdec_decode(void *owner, void *userTask, const struct Tb375fcVdecDecodeIn *in, struct Tb375fcVdecDecodeOut *out) { (void)owner; (void)userTask; (void)in; (void)out; return -1; }
-int32_t tb375fc_vdec_poll(void *owner, void *userTask, const struct Tb375fcVdecPollIn *in, struct Tb375fcVdecDecodeOut *out) { (void)owner; (void)userTask; (void)in; (void)out; return -1; }
-int32_t tb375fc_vdec_reset(void *owner, const struct Tb375fcVdecResetIn *in, struct Tb375fcVdecResetOut *out) { (void)owner; (void)in; (void)out; return -1; }
-int32_t tb375fc_vdec_close(void *owner, const struct Tb375fcVdecCloseIn *in) { (void)owner; (void)in; return -1; }
-void tb375fc_vdec_close_owner(void *owner) { (void)owner; }
+/* Link fallbacks only: these no-op stubs are weak hidden so the real MT6897
+ * implementation in build/tb375fc-vdec/libTb375fcVdec.a (Tb375fcVdec.cpp,
+ * force-loaded by configs/tb375fc_macos_defconfig) wins at kernel link, the
+ * same way Tb375fcStubs.c yields native_legacy_panel_off to the macos-gop
+ * archive. Without the vdec archive they still satisfy the link and every
+ * call keeps returning an error. Making them strong duplicated all nine
+ * symbols once the vdec archive existed (CI run 52703461426).
+ */
+__attribute__((weak, visibility("hidden"))) void tb375fc_vdec_init_async(void) {}
+__attribute__((weak, visibility("hidden"))) bool tb375fc_vdec_get_m1_status(struct Tb375fcVdecM1Status *out) { (void)out; return false; }
+__attribute__((weak, visibility("hidden"))) int32_t tb375fc_vdec_query(struct Tb375fcVdecQueryOut *out) { (void)out; return -1; }
+__attribute__((weak, visibility("hidden"))) int32_t tb375fc_vdec_open(void *owner, const struct Tb375fcVdecOpenIn *in, struct Tb375fcVdecOpenOut *out) { (void)owner; (void)in; (void)out; return -1; }
+__attribute__((weak, visibility("hidden"))) int32_t tb375fc_vdec_decode(void *owner, void *userTask, const struct Tb375fcVdecDecodeIn *in, struct Tb375fcVdecDecodeOut *out) { (void)owner; (void)userTask; (void)in; (void)out; return -1; }
+__attribute__((weak, visibility("hidden"))) int32_t tb375fc_vdec_poll(void *owner, void *userTask, const struct Tb375fcVdecPollIn *in, struct Tb375fcVdecDecodeOut *out) { (void)owner; (void)userTask; (void)in; (void)out; return -1; }
+__attribute__((weak, visibility("hidden"))) int32_t tb375fc_vdec_reset(void *owner, const struct Tb375fcVdecResetIn *in, struct Tb375fcVdecResetOut *out) { (void)owner; (void)in; (void)out; return -1; }
+__attribute__((weak, visibility("hidden"))) int32_t tb375fc_vdec_close(void *owner, const struct Tb375fcVdecCloseIn *in) { (void)owner; (void)in; return -1; }
+__attribute__((weak, visibility("hidden"))) void tb375fc_vdec_close_owner(void *owner) { (void)owner; }
 
 void tb375fc_agx_accel_mod_init(void) __asm__("__GLOBAL__sub_I_Tb375fcAgxAccel.cpp");
 void tb375fc_agx_accel_mod_init(void) {}
