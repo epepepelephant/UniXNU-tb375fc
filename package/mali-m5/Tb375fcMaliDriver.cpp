@@ -4359,6 +4359,23 @@ static void maliDriverWorker(void *, wait_result_t) {
         IOLog("Tb375fcMali: [mali-gpueb] mali-gpueb-sleep=%u\n", gMali.gpuebSleepEn);
     }
     if (initMaliHardware()) {
+        /* Documented boot-arg staging (driver header): mali=3 stops after firmware load +
+         * MCU boot + GLB_PING (M0 acceptance: read the READY/GLB_CFG lines + fault counters
+         * off serial, no IOService, no user client, no AGX accelerator, no DVFS governor);
+         * mali=4 is the full service. Anything below 3 never reaches this worker (the
+         * probe glue skips < 4 today; the glue lets mali=3 through for this path). */
+        uint32_t probeStage = 4u;
+        PE_parse_boot_argn("mali", &probeStage, sizeof(probeStage));
+        if (probeStage == 3u) {
+            Tb375fcMaliDevInfo &di0 = gMali.devInfo;
+            IOLog("Tb375fcMali: mali=3 bring-up stop: gpu_id=0x%08x shader=0x%llx fw_iface=0x%08x "
+                  "csg=%u cs=%u mcu=%u as0Dyn=%u (no IOService published)\n",
+                  di0.gpu_id, (unsigned long long)di0.shader_present, di0.fw_iface_ver,
+                  di0.csg_slot_count, di0.cs_slot_count, di0.mcu_alive, gMali.as0DynCount);
+            IOLog("Tb375fcMali: mali=3 M0 acceptance: expect GLB_CFG_ALLOC_EN ACK + READY(...) mcu=1 above; "
+                  "fault counters via MALI_SEL_DEBUG_LOG are unavailable at stage 3\n");
+            return;
+        }
         Tb375fcMali *svc = new Tb375fcMali;
         if (svc && svc->init()) {
             svc->attach(IOService::getPlatform());

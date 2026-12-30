@@ -103,8 +103,11 @@ extern "C" void tb375fc_mali_probe(void) {
     if (started) return;
     started = true;
     uint32_t stage = 0;
-    if (!PE_parse_boot_argn("mali", &stage, sizeof(stage)) || stage < 4u) {
-        IOLog("Tb375fcMali: skipped (mali=%u < 4)\n", stage);
+    /* mali=3 runs the worker in bring-up-only mode (firmware + MCU + GLB_PING, no IOService:
+     * the worker reads the same boot-arg and stops before publishing); mali=4 is the full
+     * service. Below 3 stays skipped: the 1/2 read-only/power-only stages are not implemented. */
+    if (!PE_parse_boot_argn("mali", &stage, sizeof(stage)) || stage < 3u) {
+        IOLog("Tb375fcMali: skipped (mali=%u < 3)\n", stage);
         return;
     }
     if (!tb375fc_mali_register_metaclasses()) {
