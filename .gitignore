@@ -16,3 +16,10 @@ unixnu.local.toml
 *.log
 .DS_Store
 sealed/
+# Signed-policy work products: only manifest.header.bin, trusted-key.bin, verification.json and
+# root-policies.bin belong in scripts/policies/. The block hash tables never do.
+scripts/policies/**/hashes.bin
+scripts/policies/**/manifest.bin
+scripts/policies/**/header.bin
+scripts/policies/**/signature.bin
+scripts/policies/**/manifest.json

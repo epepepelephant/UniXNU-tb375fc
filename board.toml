@@ -211,6 +211,35 @@ kernel_args = ["-v", "serial=3", "debug=0x14e", "use_contiguous_hint=0", "vc-tex
                "tbsys_uuid=6678E466-2F88-4C56-9408-DC7361BAA0BA",
                "tbapp_lba=32484608", "tbapp_blocks=13312",
                "tbapp_uuid=F2AEA010-C8EB-4AF8-92A9-4B90781CD668"]
+# ---- optional signed-RootPolicies variant; NOT enabled, the defaults above stay in force ----
+# Prerequisites (all of them, otherwise the kernel panics at "signed policy handoff rejected"):
+#   * package/SourceRootPolicies.cpp with the header-only path (reads the bare hash table from the
+#     SHNGROOT v2 object "<Window>.vroot" at the LBA the v2 manifest names);
+#   * a kernel rebuilt after scripts/gen-owner-key.sh replaced package/root-key/owner-public.pem
+#     (the compiled-in verified_root_key[] anchor changes, so every older kernel rejects the policies);
+#   * the v2 userdata image (scripts/build-userdata-root-v2.py) written to GPT #85 macos;
+#   * scripts/policies/macos-27.3-26C5035r/{OS,SystemOS,App} signed by scripts/sign-root-policies.py.
+# To select it, replace the kernel_args array above with the same ten base arguments followed by:
+#   "tbroot=1",
+#   "tbroot_lba=28233984", "tbroot_blocks=3538432", "tbroot_uuid=84581E99-85BE-4957-AC53-2947E887B3E4",
+#   "tbsys_lba=31772416", "tbsys_blocks=712192", "tbsys_uuid=6678E466-2F88-4C56-9408-DC7361BAA0BA",
+#   "tbapp_lba=32484608", "tbapp_blocks=13312", "tbapp_uuid=F2AEA010-C8EB-4AF8-92A9-4B90781CD668",
+#   "tbroot_policies=28233728"
+# (drop tb_unverified=1; tbroot_policies is the 4 KiB LBA of the SHNGROOT v2 manifest block, i.e.
+# the macos first LBA) and add to this table:
+#   root_policies = "{tree}/kits/tb375fc/scripts/policies/macos-27.3-26C5035r/root-policies.bin"
+# Risks: 130.1 MiB of hash tables stay resident in kernel memory (kmem_alloc failure panics); every
+# 4 KiB read is now verified, so a single corrupt block takes the window offline; the payload gains
+# kernel.macho.vroot and the ADT gains the RootPolicies placeholder, so the payload must be rebuilt.
+#
+# ---- optional persistent-Data variant; NOT enabled (data-persist defaults to 0) ----
+# data-persist=1 only probes: it reads the LUN2 GPT and five 4 KiB samples, never writes, and falls
+# back to the volatile RAM Data on any mismatch. Add it to kernel_args for that probe.
+# data-persist=2 makes Data persistent in [33,311,879..62,148,600). It does NOT format anything: the
+# window currently holds old Android userdata bytes, so the first boot reports Blank and only
+# "Initialize Data and boot" (data-reset=1) rebuilds it. Re-issuing data.dbr with a different seed
+# silently keeps the old pages and runs the new seed (Kept). Keep a tb_unverified=1 boot_a and the
+# v1 image around: both variants are recoverable by changing boot-args and rebuilding.
 
 [os_overrides."macos-27.3-26C5035r".payload.adt]
 chip_id = "6050"
