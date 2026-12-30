@@ -93,9 +93,13 @@ def main():
     # Hidden weak defaults for the weak_import declarations of this archive's own
     # sources (tb375fc_spmi_lock/unlock, tb375fc_ethernet_set_link). Strong
     # definitions elsewhere in the kernel win; symbols already defined inside this
-    # archive are skipped.
+    # archive are skipped. Tb375fcWifiEngine.h is excluded from the generated TU:
+    # it compiles only after Tb375fcConnSys.cpp declares g_cs/cs_r32 (it is
+    # included at its line 1133, past them), and the generated TU only has to
+    # type-check the weak_import declarations, which use none of its contents.
     stub_text, stub_symbols, stub_skipped = gop_mod.weak_import_defaults(
-        [(path, path.read_text()) for path in compiled_sources])
+        [(path, path.read_text()) for path in compiled_sources],
+        exclude_includes=("Tb375fcWifiEngine.h",))
     stub_source = out / "WeakDefaults.cpp"
     stub_source.write_text(stub_text)
     if stub_symbols:

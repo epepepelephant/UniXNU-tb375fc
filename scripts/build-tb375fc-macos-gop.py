@@ -64,7 +64,7 @@ def helper(name, path):
     return module
 
 
-def weak_import_defaults(sources):
+def weak_import_defaults(sources, exclude_includes=()):
     """Hidden weak defaults for the weak_import declarations of compiled sources.
 
     Adapted from UniXNU scripts/build-sheng-source-storage.py weak_defaults().
@@ -74,7 +74,11 @@ def weak_import_defaults(sources):
     the same archive win; hidden visibility keeps the defaults archive-local.
     C++ declarations carry `extern "C"` and may span several lines. `sources`
     is an iterable of (path, text). Returns (stub source text, generated
-    symbol names, {skipped symbol: defining source path}).
+    symbol names, {skipped symbol: defining source path}). `exclude_includes`
+    drops include lines containing one of the fragments from the generated TU:
+    headers that are not self-contained (their bodies reference declarations
+    of the including source, not carried here) cannot compile standalone, the
+    same reason the *_embedded.h headers are always skipped.
     """
     def strip_comments(text):
         return re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)
@@ -139,7 +143,8 @@ def weak_import_defaults(sources):
         for line in text.splitlines():
             stripped = line.strip()
             if (stripped.startswith('#include') and stripped not in seen_includes
-                    and not re.search(r'[\w.-]*_embedded\.h[\"\>]', stripped)):
+                    and not re.search(r'[\w.-]*_embedded\.h[\"\>]', stripped)
+                    and not any(fragment in stripped for fragment in exclude_includes)):
                 seen_includes.add(stripped)
                 includes.append(stripped)
 
