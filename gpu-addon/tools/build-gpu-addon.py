@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 # Copied from sdljwk/tb375fc-unixnu-ci, branch macos27, ci/build-gpu-addon.py at
 # c5512c019aa7f03c955eb12af07cbfffbbaeb43a (repository-level LICENSE BSD-2-Clause-Patent; the file
-# itself carries no SPDX line). Local changes, all in main(): the ci/ helpers are taken from this
-# repository's ci/ directory, the kernel ABI include prefers package/mali-m5, and the optional
-# --vendored directory replaces the upstream C/C++/Objective-C++/schema sources with the pinned
-# copies in gpu-addon/ (the Rust crates and the Mesa patch still come from --upstream).
+# itself carries no SPDX line). Local changes: the ci/ helpers are taken from this repository's ci/
+# directory, the kernel ABI include prefers package/mali-m5, the optional --vendored directory replaces
+# the upstream C/C++/Objective-C++/schema sources with the pinned copies in gpu-addon/ (the Rust crates
+# and the Mesa patch still come from --upstream), --upstream/--mesa-src accept REPO@<sha> and are
+# verified against the pinned commits, and sources.json records what was actually built from.
 """CI builder for standalone Pure NativeMetal-on-Mali-G615 arm64e-apple-ios27.0 NativeAdrenoMetal.bundle.
 
 Builds strictly from public open-source inputs on macOS CI (Xcode 26.6 + Meson/Ninja + Rust):
@@ -16,8 +17,15 @@ Builds strictly from public open-source inputs on macOS CI (Xcode 26.6 + Meson/N
   5. ObjC++ NativeMaliMetalV2.mm + Tb375fcIos27Tunings.mm + Tb375fcVideoToolbox.mm + RustPacBoundary.c
   6. Links NativeAdrenoMetal.bundle, runs rust-pac-rewrite.py + strip + macho-self-bind-weak-imports.py,
      ad-hoc 4K codesigns, verifies Mach-O ABI, and writes trust.json with CDHash.
+
+Inputs that are not vendored in this repository are pinned by commit and verified before anything is
+compiled: --upstream takes a checkout path or REPO@<40-hex sha> (fetched into --work and checked against
+its own HEAD), --mesa-src likewise, and --framework is checked against --framework-sha when given.
+The resolved commits and the digests of the three Rust crate manifests are written to sources.json next
+to the bundle, because those crates carry no per-file SPDX line (see gpu-addon/NOTICE.additions.md).
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,6 +35,14 @@ import shutil
 import stat
 import subprocess
 import sys
+
+
+# The Rust crates, the Mesa patch and the kernel ABI headers come from these commits.
+UPSTREAM_REPO = "liimagination/UniXNU-tb375fc"
+UPSTREAM_SHA = "f9488f91b54eb75d7fba26a50196ab9034852e4b"
+MESA_REPO = "https://gitlab.freedesktop.org/mesa/mesa.git"
+MESA_SHA = "85fda3b36405bcaea8bffc64aa4f2651dc90770d"
+SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
 MESA_TARGETS = [
@@ -81,6 +97,61 @@ def run(cmd, **kw):
 
 def read(cmd):
     return subprocess.check_output([str(c) for c in cmd], text=True).strip()
+
+
+def git_head(path: Path):
+    """HEAD of a checkout, or None when the directory is not a git work tree."""
+    try:
+        result = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
+                                capture_output=True, text=True, check=True)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return result.stdout.strip()
+
+
+def sha256_file(path: Path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def resolve_source(spec, work: Path, label: str, pinned_sha: str):
+    """Resolve a source argument to (checkout, commit, fetched).
+
+    spec is a checkout path or REPO@<40-hex sha>; the second form is fetched into work/<label> at
+    that commit.  A checkout given by path has to be at the pinned commit: the Rust crates and the
+    Mesa patch are not vendored, so an unpinned checkout would build from unreviewed sources.
+    """
+    if "@" in spec and not Path(spec).exists():
+        repo, _, sha = spec.rpartition("@")
+        if not repo or not SHA_RE.fullmatch(sha):
+            raise SystemExit(f"--{label} takes a checkout path or REPO@<40-hex sha>, got {spec!r}")
+        if sha != pinned_sha:
+            raise SystemExit(f"--{label} {sha} is not the pinned commit {pinned_sha}")
+        url = repo if "://" in repo else f"https://github.com/{repo}.git"
+        destination = work / label
+        destination.mkdir(parents=True, exist_ok=True)
+        if not (destination / ".git").exists():
+            run(["git", "-C", destination, "init", "-q"])
+            run(["git", "-C", destination, "remote", "add", "origin", url])
+        run(["git", "-C", destination, "fetch", "--depth", "1", "origin", sha])
+        run(["git", "-C", destination, "checkout", "-q", "--detach", "FETCH_HEAD"])
+        head = git_head(destination)
+        if head != sha:
+            raise SystemExit(f"--{label}: fetched {head}, expected {sha}")
+        return destination.resolve(), sha, True
+    path = Path(spec).expanduser()
+    if not path.is_dir():
+        raise SystemExit(f"--{label}: {path} is neither a directory nor REPO@<40-hex sha>")
+    path = path.resolve()
+    head = git_head(path)
+    if head is None:
+        raise SystemExit(f"--{label}: {path} is not a git checkout; pass REPO@<sha> instead")
+    if head != pinned_sha:
+        raise SystemExit(f"--{label}: {path} is at {head}, expected the pinned {pinned_sha}")
+    return path, head, False
 
 
 def build_mesa(mesa_src: Path, panvk_dir: Path, mesa_build: Path, sdk: str, clang: str, clangxx: str, ar: str, strip: str, target_triple: str):
@@ -649,9 +720,12 @@ def patch_nativemali_v2_for_macos(text: str) -> str:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--upstream", required=True, type=Path, help="liimagination/UniXNU-tb375fc checkout")
+    ap.add_argument("--upstream", required=True,
+                    help=f"{UPSTREAM_REPO} checkout, or {UPSTREAM_REPO}@{UPSTREAM_SHA} to fetch it into --work")
     ap.add_argument("--framework", required=True, type=Path, help="UniXNU/UniXNU checkout (with drivers/AdrenoMetal)")
-    ap.add_argument("--mesa-src", required=True, type=Path, help="Mesa 85fda3b36405 checkout")
+    ap.add_argument("--framework-sha", default=None, help="require the --framework checkout to be at this commit")
+    ap.add_argument("--mesa-src", required=True,
+                    help=f"Mesa checkout, or {MESA_REPO}@{MESA_SHA} to fetch it into --work")
     ap.add_argument("--work", required=True, type=Path, help="Build working directory")
     ap.add_argument("--out", required=True, type=Path, help="Output directory for NativeAdrenoMetal.bundle + trust.json")
     ap.add_argument("--platform", choices=("ios", "macos"), default="ios", help="Target platform (ios or macos)")
@@ -659,11 +733,23 @@ def main():
                     help="gpu-addon/ directory of this repository: use its pinned C/C++/Objective-C++/schema copies "
                          "instead of the upstream ones (Rust crates and the Mesa patch still come from --upstream)")
     args = ap.parse_args()
-    args.upstream = args.upstream.resolve()
-    args.framework = args.framework.resolve()
-    args.mesa_src = args.mesa_src.resolve()
     args.work = args.work.resolve()
     args.out = args.out.resolve()
+    args.work.mkdir(parents=True, exist_ok=True)
+    args.upstream, upstream_sha, upstream_fetched = resolve_source(args.upstream, args.work, "upstream", UPSTREAM_SHA)
+    args.mesa_src, mesa_sha, mesa_fetched = resolve_source(args.mesa_src, args.work, "mesa-src", MESA_SHA)
+    args.framework = args.framework.expanduser().resolve()
+    if not args.framework.is_dir():
+        raise SystemExit(f"--framework: {args.framework} is not a directory")
+    framework_sha = git_head(args.framework)
+    if framework_sha is None:
+        raise SystemExit(f"--framework: {args.framework} is not a git checkout; pass --framework-sha")
+    if args.framework_sha and framework_sha != args.framework_sha:
+        raise SystemExit(f"--framework: {args.framework} is at {framework_sha}, expected {args.framework_sha}")
+    if args.vendored is not None:
+        args.vendored = args.vendored.expanduser().resolve()
+        if not (args.vendored / "SOURCES.sha256").is_file():
+            raise SystemExit(f"--vendored: {args.vendored} has no SOURCES.sha256 manifest")
 
     is_macos = args.platform == "macos"
     sdk_name = "macosx" if is_macos else "iphoneos"
@@ -679,6 +765,11 @@ def main():
 
     nm_dir = args.upstream / "drivers/ipados27-nativemali"
     panvk_dir = args.upstream / "userspace/panvk-darwin"
+    # The pinned upstream has to carry the three Rust crates and the Mesa patch this builder does not vendor.
+    for required in (nm_dir / "Cargo.toml", nm_dir / "Cargo.lock", nm_dir / "rust/native-metal-mali-ffi/Cargo.toml",
+                     panvk_dir / "mesa-panvk-darwin.patch"):
+        if not required.is_file():
+            raise SystemExit(f"pinned upstream {args.upstream} lacks {required.relative_to(args.upstream)}")
     src_dir = args.vendored.resolve() if args.vendored else nm_dir
     repo = Path(__file__).resolve().parents[2]
     CI_DIR = repo / "ci"
@@ -872,6 +963,21 @@ def main():
         "stack": "native-mali-v11",
     }
     (args.out / "trust.json").write_text(json.dumps(trust, indent=2) + "\n")
+    # Provenance of everything that is not vendored here: the commits actually used and the digests of
+    # the Rust crate manifests (no per-file SPDX, see gpu-addon/NOTICE.additions.md).
+    manifests = [nm_dir / "Cargo.toml", nm_dir / "Cargo.lock", nm_dir / "schema/rust/Cargo.toml",
+                 *sorted(nm_dir.glob("rust/*/Cargo.toml"))]
+    sources = {
+        "platform": args.platform,
+        "upstream": {"repository": UPSTREAM_REPO, "commit": upstream_sha, "fetched": upstream_fetched},
+        "mesa": {"repository": MESA_REPO, "commit": mesa_sha, "fetched": mesa_fetched},
+        "framework": {"commit": framework_sha},
+        "vendored_sources": bool(args.vendored),
+        "rust_manifests": {str(path.relative_to(nm_dir)): sha256_file(path) for path in manifests if path.is_file()},
+        "licence_note": "The Rust crates carry no per-file SPDX line; only the workspace Cargo.toml declares MIT. "
+                        "They are built from the pinned upstream commit and are not redistributed by this repository.",
+    }
+    (args.out / "sources.json").write_text(json.dumps(sources, indent=2) + "\n")
     print(oL)
     print("[5/5] PASS:", json.dumps(trust, indent=2), flush=True)
 

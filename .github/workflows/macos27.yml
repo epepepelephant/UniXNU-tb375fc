@@ -11,7 +11,7 @@ on:
       job:
         description: "Which job(s) to run"
         type: choice
-        options: [kernel-seed-payload, userdata, firmware-bootimg, all]
+        options: [kernel-seed-payload, userdata, firmware-bootimg, gpu-addon, all]
         default: kernel-seed-payload
       os:
         description: "OS profile (macos-27 = macos-27.3-26C5035r)"
@@ -1045,3 +1045,168 @@ jobs:
         run: |
           rm -rf UniXNU/out UniXNU/build "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/public-logs" \
             "$RUNNER_TEMP/uefi-tb375fc" "$RUNNER_TEMP/edk2-202511" device/.cache/firmware
+
+  # Optional and isolated: the pure NativeMetal-on-Mali-G615 Metal plugin bundle and the boot
+  # payload GPU addon that carries it.  No needs:, not part of job=all and no repository secret is
+  # referenced, because this job compiles third-party sources (Mesa, the pinned liimagination Rust
+  # crates); a failure here never affects kernel-seed-payload, userdata or firmware-bootimg.
+  # Nothing is installed by this repository: board.toml keeps [payload.runtime] gpu_addon = false
+  # and no kernel argument sets gpu-addon=1.
+  gpu-addon:
+    if: inputs.job == 'gpu-addon'
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      # The inputs that are not vendored in this repository (gpu-addon/NOTICE.additions.md).
+      UPSTREAM_REVISION: f9488f91b54eb75d7fba26a50196ab9034852e4b
+      MESA_REVISION: 85fda3b36405bcaea8bffc64aa4f2651dc90770d
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Check out UniXNU
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.framework_repository || 'UniXNU/UniXNU' }}
+          ref: ${{ inputs.framework_ref || env.FRAMEWORK_REVISION }}
+          path: UniXNU
+          persist-credentials: false
+
+      - name: Initialize the AdrenoMetal submodule (RustPacBoundary.c)
+        working-directory: UniXNU
+        run: |
+          git submodule update --init --depth 1 drivers/AdrenoMetal
+          test -f drivers/AdrenoMetal/bridge/RustPacBoundary.c
+          test -f scripts/rust-pac-rewrite.py
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Check inputs
+        id: check
+        env:
+          FRAMEWORK_REF: ${{ inputs.framework_ref }}
+        run: |
+          [ -d "$DEVELOPER_DIR" ] || { echo "::error::Xcode 26.6 missing"; exit 1; }
+          for tool in device/gpu-addon/tools/check-mali-metal.py device/gpu-addon/tools/build-gpu-addon.py \
+                      device/gpu-addon/tools/make-mali-gpu-addon.py device/ci/seal-outputs.py \
+                      device/ci/macho-self-bind-weak-imports.py device/ci/macos15-metal4-compat.h \
+                      device/ci/Tb375fcMacos27Tunings.mm device/package/mali-m5/Tb375fcMaliABI.h; do
+            [ -f "$tool" ] || { echo "::error::$tool missing"; exit 1; }
+          done
+          [[ "$UPSTREAM_REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::UPSTREAM_REVISION must be a 40-hex commit"; exit 1; }
+          [[ "$MESA_REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::MESA_REVISION must be a 40-hex commit"; exit 1; }
+          if [ -z "$FRAMEWORK_REF" ]; then
+            test "$(cat device/ci/framework-revision)" = "$FRAMEWORK_REVISION" || { echo "::error::ci/framework-revision mismatch"; exit 1; }
+            test "$(git -C UniXNU rev-parse HEAD)" = "$FRAMEWORK_REVISION" || { echo "::error::UniXNU checkout is not the pinned commit"; exit 1; }
+            echo "framework_sha=$FRAMEWORK_REVISION" >> "$GITHUB_OUTPUT"
+          else
+            echo "framework_sha=$(git -C UniXNU rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+          xcodebuild -version; sw_vers; uname -m
+
+      - name: Install build tools (llvm, meson, ninja, rust-src)
+        run: |
+          brew install llvm ninja
+          python3 -m pip install --quiet meson mako pyyaml packaging
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$PATH"
+          rustup component add rust-src
+          rustc --version; cargo --version; meson --version; ninja --version
+          command -v llvm-objcopy >/dev/null || { echo "::error::llvm-objcopy missing"; exit 1; }
+
+      - name: Cache the Mesa build and the Rust target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            work/mesa-macos-build
+            work/rust-target
+          key: tb375fc-mali-macos27-v1-${{ env.MESA_REVISION }}-${{ hashFiles('device/gpu-addon/SOURCES.sha256', 'device/gpu-addon/tools/build-gpu-addon.py') }}
+          restore-keys: |
+            tb375fc-mali-macos27-v1-${{ env.MESA_REVISION }}-
+
+      - name: Check the vendored Mali sources
+        run: python3 device/gpu-addon/tools/check-mali-metal.py
+
+      - name: Build NativeAdrenoMetal.bundle (macOS 27.3, arm64e)
+        id: build
+        env:
+          FRAMEWORK_SHA: ${{ steps.check.outputs.framework_sha }}
+        run: |
+          export PATH="$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$PATH"
+          # --upstream/--mesa-src take REPO@<sha>: the builder fetches them into work/ and verifies
+          # the checked-out commit against its own pinned constants.
+          python3 device/gpu-addon/tools/build-gpu-addon.py \
+            --upstream "liimagination/UniXNU-tb375fc@$UPSTREAM_REVISION" \
+            --framework UniXNU --framework-sha "$FRAMEWORK_SHA" \
+            --mesa-src "https://gitlab.freedesktop.org/mesa/mesa.git@$MESA_REVISION" \
+            --work work --out out-bundle --platform macos --vendored device/gpu-addon
+          test -f out-bundle/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
+          test -f out-bundle/trust.json
+          test -f out-bundle/sources.json
+          cat out-bundle/trust.json out-bundle/sources.json
+
+      - name: Pack the payload GPU addon (GPUBundles/ + bootshim/)
+        id: addon
+        run: |
+          python3 device/gpu-addon/tools/make-mali-gpu-addon.py \
+            --framework UniXNU --plugin-dir out-bundle --out out-addon --with-boot-shims
+          test -f out-addon/gpuaddon.bin
+          test -f out-addon/owner-trust-cdhashes.json
+          cat out-addon/gpuaddon.json
+          du -sh out-bundle out-addon
+
+      - name: Seal outputs (bundle, trust, sources, addon)
+        id: seal
+        if: steps.build.outcome == 'success' && steps.addon.outcome == 'success'
+        run: |
+          tar -czf native-mali-bundle.tar.gz -C out-bundle NativeAdrenoMetal.bundle
+          python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
+            --out "$RUNNER_TEMP/sealed" \
+            --file "bundle/NativeAdrenoMetal.bundle.tar.gz=$PWD/native-mali-bundle.tar.gz" \
+            --file "bundle/trust.json=$PWD/out-bundle/trust.json" \
+            --file "bundle/sources.json=$PWD/out-bundle/sources.json" \
+            --file "addon/gpuaddon.bin=$PWD/out-addon/gpuaddon.bin" \
+            --file "addon/gpuaddon.json=$PWD/out-addon/gpuaddon.json" \
+            --file "addon/owner-trust-cdhashes.json=$PWD/out-addon/owner-trust-cdhashes.json" \
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION" \
+            --meta "upstream_revision=$UPSTREAM_REVISION" --meta "mesa_revision=$MESA_REVISION" \
+            --meta "gpu_addon_installed=false"
+
+      - name: Upload sealed outputs
+        if: steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tb375fc-macos27-gpu-addon-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sealed/*
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ steps.build.outcome }}
+          ADDON: ${{ steps.addon.outcome }}
+          SEAL: ${{ steps.seal.outcome }}
+        run: |
+          {
+            echo "## TB375FC macOS 27.3 gpu-addon (Pure NativeMetal-on-Mali-G615): ${RESULT:-not-started} (addon: ${ADDON:-skipped}, seal: ${SEAL:-skipped})"
+            echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA; UniXNU $FRAMEWORK_REVISION; liimagination $UPSTREAM_REVISION; Mesa $MESA_REVISION."
+            echo "Encrypted artifact: tb375fc-macos27-gpu-addon-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (1 day)."
+            echo "gpuaddon.bin carries GPUBundles/NativeAdrenoMetal.bundle and bootshim/apfs_boot_util; with gpu-addon=1 the pinned kernel writes the bundle to the Data volume's /Library/GPUBundles and protects it for IOGPU's trusted-bundle check."
+            echo "Not installed by this repository: [payload.runtime] gpu_addon stays false and no kernel argument sets gpu-addon=1. Build only: not a hardware test."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup build trees
+        if: always()
+        run: |
+          rm -rf work out-bundle out-addon native-mali-bundle.tar.gz "$RUNNER_TEMP/sealed"
