@@ -26,9 +26,11 @@
 #include <kern/clock.h>
 #include <kern/sched_prim.h>
 #include <kern/thread.h>
+#include <libkern/crypto/sha2.h> /* SHA256_* : same include NativeAES.cpp links against */
 #include <pexpert/pexpert.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/types.h> /* off_t for vnode_size */
 
 #include "Tb375fcMaliABI.h"
 #include "mali_csffw_embedded.h"
@@ -62,6 +64,9 @@ void proc_selfname(char *buf, int size);
 #endif
 #ifndef UIO_SYSSPACE
 #define UIO_SYSSPACE 2
+#endif
+#ifndef IO_NODELOCKED
+#define IO_NODELOCKED 0x00000008 /* bsd/sys/vnode.h; guarded so the real header wins */
 #endif
 
 class Tb375fcMaliUserClient;
@@ -274,15 +279,107 @@ static void cacheFlushRange(const void *addr, size_t len) {
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
+/* ---- mali_csffw.bin runtime source (R6 firmware channel) --------------------
+ * Channel 1, addon VFS: the NGPUADD2 GPU addon carries the device-extracted
+ * firmware as a bare-name entry "mali_csffw.bin"; the kernel installs bare names
+ * below /private/var/ngpu (make-gpu-addon.py), i.e. /private/var/ngpu/mali_csffw.bin.
+ * Every load is validated (size / sha256 / magic / fw_iface_ver) before use.
+ * Channel 2, embedded fallback: the kTb375fcMaliCsfFwData slot from
+ * mali_csffw_embedded.h — an all-zero placeholder (marker MALIFW_SLOT_V1) unless
+ * the build injected the real bytes; validation rejects it, MCU stays offline.
+ * Boot-arg mali-fw-vfs=0 disables channel 1. */
+static const char     kMaliFwVfsPath[]  = "/private/var/ngpu/mali_csffw.bin";
+static const uint32_t kMaliFwMagic       = 0xC3F13A6Eu;
+static const uint32_t kMaliFwIfaceVer    = 0x02050000u;
+/* sha256(mali_csffw.bin) = 4e41030636f730feef28e0dc00c98b9846beb5f98f0dc5836b616509f3d7d46c
+ * (proprietary-files.txt pin; 2026-12-27 device collection, 290,816 B) */
+static const uint8_t kMaliFwSha256[SHA256_DIGEST_LENGTH] = {
+    0x4e, 0x41, 0x03, 0x06, 0x36, 0xf7, 0x30, 0xfe, 0xef, 0x28, 0xe0, 0xdc, 0x00, 0xc9, 0x8b, 0x98,
+    0x46, 0xbe, 0xb5, 0xf9, 0x8f, 0x0d, 0xc5, 0x83, 0x6b, 0x61, 0x65, 0x09, 0xf3, 0xd7, 0xd4, 0x6c,
+};
+
+/* Returns nullptr when buf passes every check, else the name of the failed check. */
+static const char *maliFwRejected(const uint8_t *buf, size_t len) {
+    if (len != static_cast<size_t>(kTb375fcMaliCsfFwSize)) return "size";
+    uint32_t magic = 0, iface = 0;
+    memcpy(&magic, buf, 4);
+    if (magic != kMaliFwMagic) return "magic";
+    memcpy(&iface, buf + 8, 4);
+    if (iface != kMaliFwIfaceVer) return "fw_iface_ver";
+    SHA256_CTX ctx;
+    uint8_t digest[SHA256_DIGEST_LENGTH];
+    SHA256_Init(&ctx);
+    SHA256_Update(&ctx, buf, len);
+    SHA256_Final(digest, &ctx);
+    if (memcmp(digest, kMaliFwSha256, sizeof(digest)) != 0) return "sha256";
+    return nullptr;
+}
+
 static uint8_t *loadMaliFwFromVfs(size_t *len_out) {
-    /* Load embedded TB375FC Valhall CSF v2.5 firmware directly from kernel .rodata (zero VFS race). */
     const size_t sz = static_cast<size_t>(kTb375fcMaliCsfFwSize);
+    int vfsDisabled = 0;
+    PE_parse_boot_argn("mali-fw-vfs", &vfsDisabled, sizeof(vfsDisabled));
+
+    if (!vfsDisabled) {
+        /* The GPU addon install lands on the Data volume early in boot, while this
+         * probe is late; retry briefly anyway to cover ordering overlap (design-gpu.md
+         * flags VFS-vs-driver timing as the reason .inc was preferred). */
+        for (int attempt = 1; attempt <= 10; ++attempt) {
+            vnode_t vp = nullptr;
+            if (vnode_lookup(kMaliFwVfsPath, 0, &vp, vfs_context_kernel()) == 0 && vp) {
+                off_t fsize = 0;
+                if (vnode_size(vp, &fsize, vfs_context_kernel()) == 0 && fsize == static_cast<off_t>(sz)) {
+                    uint8_t *buf = static_cast<uint8_t *>(IOMallocData(sz));
+                    if (buf) {
+                        int resid = 0;
+                        vfs_context_t ctx = vfs_context_kernel();
+                        if (vn_rdwr(UIO_READ, vp, reinterpret_cast<char *>(buf), static_cast<int>(sz), 0,
+                                    UIO_SYSSPACE, IO_NODELOCKED, vfs_context_ucred(ctx), &resid,
+                                    vfs_context_proc(ctx)) == 0 && resid == 0) {
+                            const char *bad = maliFwRejected(buf, sz);
+                            if (!bad) {
+                                vnode_put(vp);
+                                *len_out = sz;
+                                IOLog("Tb375fcMali: loaded mali_csffw.bin from VFS %s (%zu B, magic=0x%x, iface=0x%08x)\n",
+                                      kMaliFwVfsPath, sz, *reinterpret_cast<const uint32_t *>(buf), kMaliFwIfaceVer);
+                                return buf;
+                            }
+                            IOLog("Tb375fcMali: VFS %s rejected (%s mismatch), attempt %d\n",
+                                  kMaliFwVfsPath, bad, attempt);
+                        } else {
+                            IOLog("Tb375fcMali: VFS %s read failed (resid %d), attempt %d\n",
+                                  kMaliFwVfsPath, resid, attempt);
+                        }
+                        IOFreeData(buf, sz);
+                    }
+                } else {
+                    IOLog("Tb375fcMali: VFS %s wrong size %lld (want %zu), attempt %d\n",
+                          kMaliFwVfsPath, static_cast<long long>(fsize), sz, attempt);
+                }
+                vnode_put(vp);
+            } else if (attempt == 1) {
+                IOLog("Tb375fcMali: VFS %s not present yet (gpu-addon installed bare name?)\n", kMaliFwVfsPath);
+            }
+            IOSleep(100);
+        }
+        IOLog("Tb375fcMali: VFS %s unavailable after 10 attempts; using embedded slot\n", kMaliFwVfsPath);
+    }
+
+    /* Embedded fallback: stock builds carry the zero placeholder, which
+     * maliFwRejected() rejects -> the caller's magic parse skips and MCU stays
+     * offline with a clear log instead of a silent boot attempt. */
     uint8_t *buf = static_cast<uint8_t *>(IOMallocData(sz));
     if (!buf) return nullptr;
     memcpy(buf, kTb375fcMaliCsfFwData, sz);
     *len_out = sz;
-    IOLog("Tb375fcMali: loaded embedded mali_csffw.bin (%zu B, magic=0x%x)\n",
-          sz, *reinterpret_cast<const uint32_t *>(buf));
+    const char *bad = maliFwRejected(buf, sz);
+    if (bad) {
+        IOLog("Tb375fcMali: embedded mali_csffw slot is a placeholder (%zu B, %s check failed); MCU will stay offline\n",
+              sz, bad);
+    } else {
+        IOLog("Tb375fcMali: loaded embedded mali_csffw.bin (%zu B, magic=0x%x, iface=0x%08x)\n",
+              sz, *reinterpret_cast<const uint32_t *>(buf), kMaliFwIfaceVer);
+    }
     return buf;
 }
 
