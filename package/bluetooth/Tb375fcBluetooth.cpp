@@ -835,6 +835,14 @@ static int beif_boot_cmd(const char *name, const uint8_t *cmd, uint32_t cmd_len,
         return -ETIMEDOUT;
     }
     log_hex("RSP", rsp, got);
+    /* Verbose mode (tb375fc-bt=2) mirrors the real boot/self-test response bytes
+     * into the host transport so its replay history carries the genuine HCI event
+     * stream (WMT Func ON, HCI_Reset Complete, Read_Local_Version, Read_BD_ADDR)
+     * for a tool that attaches to the UART.SK channel afterwards. The sink accepts
+     * and discards in stub mode, so boot behaviour is unchanged. */
+    if (g_bt.boot_mode >= 2U && got > 0U) {
+        (void)qbt_transport_receive(rsp, (uint32_t)got);
+    }
     return static_cast<int>(got);
 }
 

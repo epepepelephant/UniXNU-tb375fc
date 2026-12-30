@@ -26,8 +26,10 @@ form; ship `LICENSE` / `LICENSES/` with any image built from this repository.
 | `package/wireless/Tb375fcWifiFirmware.h` | BSD-2-Clause-Patent | firmware placeholder manifest, zero vendor bytes |
 | `package/bluetooth/Tb375fcBtFirmware.h` | BSD-2-Clause-Patent | firmware placeholder manifest, zero vendor bytes |
 | `package/bluetooth/qbt_transport.h` | BSD-2-Clause-Patent | our own declaration of the host transport contract (see §4) |
-| `package/bluetooth/Tb375fcBtTransportStub.c` | BSD-2-Clause-Patent | inert host transport implementation |
+| `package/bluetooth/Tb375fcBtTransportStub.c` | BSD-2-Clause-Patent | inert host transport implementation (weak hidden fallback since 2026-12-30) |
+| `package/bluetooth/Tb375fcBtTransportSk.c` | BSD-2-Clause-Patent | clean-room UART.SK host transport: kern_control `com.apple.uart.sk.bluetooth`, read-only `kern.qbt_{boot,power_on,firmware}` sysctls, H4 parse + bounded replay, `tb375fc-bt-sk` gated (see §4) |
 | `scripts/build-tb375fc-wireless.py` | BSD-2-Clause-Patent | archive build recipe (defers the ConnSys metaclass constructor, generates weak defaults) |
+| `scripts/build-tb375fc-bt.py` | BSD-2-Clause-Patent | `build/tb375fc-bt/libTb375fcBt.a` build recipe (compiles Tb375fcBtTransportSk.c, checks the qbt_transport contract symbols are external, invalidates the kernel link stamp) |
 ## 3. Local modifications to the reused files
 `package/wireless/Tb375fcConnSys.cpp`
 - UFS read-only transport include changed to our `package/Tb375fcUfsTransport.h`
@@ -49,11 +51,24 @@ form; ship `LICENSE` / `LICENSES/` with any image built from this repository.
   default remains off.
 - Uses our own `qbt_transport.h` / `Tb375fcBtTransportStub.c` (see §4) and the
   ConnSys exports from `package/wireless/`.
+- 2026-12-30: `beif_boot_cmd()` mirrors its real response bytes into the host
+  transport via `qbt_transport_receive()` when verbose mode (`tb375fc-bt=2`)
+  is on, so the transport's replay history carries the genuine boot self-test
+  event stream (WMT Func ON, HCI_Reset Complete, Read_Local_Version,
+  Read_BD_ADDR); in stub mode the sink discards them and boot behaviour is
+  unchanged.
 ## 4. Not reused (licence boundary)
 - `UniXNU/QcaBluetooth` (repository licence GPL-2.0, `src/qbt_transport.c`
   APSL-2.0): not vendored. `package/bluetooth/qbt_transport.h` was written from
   the call sites of the MIT-licensed TB375FC driver and only declares the small
   contract it uses; `Tb375fcBtTransportStub.c` implements it as an inert sink.
+  Since 2026-12-30 `Tb375fcBtTransportSk.c` implements the same contract
+  (strong definitions; the stub keeps weak hidden fallbacks) from only the
+  plan fact table (`docs/port-bt-cleanroom.md` §2.2), the MIT driver call
+  sites and Apple XNU's own `kern_control` / `sysctl` KPI headers — no byte,
+  comment, structure layout or naming of any GPL/APSL file is used, and the
+  ABI identifiers (kctl name, sysctl names, channel spec numbers, H4) are
+  interoperation facts, not code.
 - `liimagination` `drivers/wireless/{NATIVE-CONNSYS-WIFI-BT-PLAN.md,
   build_connsys_driver.py}`, `mt6897-drivers/{bt-m8,wifi-m6}/*.py`,
   `stage4_deferred_metaclass.h`, `scripts/build_desktop_tier3.py`: no SPDX, used
