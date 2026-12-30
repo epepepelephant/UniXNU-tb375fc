@@ -1132,6 +1132,7 @@ jobs:
             XCTBIN="$(dirname "$(xcrun -f clang)")"
             if [ -x "$XCTBIN/llvm-objcopy" ]; then
               echo "$XCTBIN" >> "$GITHUB_PATH"
+              export PATH="$XCTBIN:$PATH"
             else
               MM="$RUNNER_TEMP/bin/micromamba"
               mkdir -p "$(dirname "$MM")"
@@ -1145,6 +1146,7 @@ jobs:
               test -x "$RUNNER_TEMP/llvmtools/bin/llvm-objcopy" \
                 || { echo "::error::conda-forge llvm-tools has no llvm-objcopy"; exit 1; }
               echo "$RUNNER_TEMP/llvmtools/bin" >> "$GITHUB_PATH"
+              export PATH="$RUNNER_TEMP/llvmtools/bin:$PATH"
             fi
           fi
           command -v ninja >/dev/null 2>&1 || brew install ninja
