@@ -317,14 +317,22 @@ static const char *maliFwRejected(const uint8_t *buf, size_t len) {
 
 static uint8_t *loadMaliFwFromVfs(size_t *len_out) {
     const size_t sz = static_cast<size_t>(kTb375fcMaliCsfFwSize);
-    int vfsDisabled = 0;
-    PE_parse_boot_argn("mali-fw-vfs", &vfsDisabled, sizeof(vfsDisabled));
+    /* mali-fw-vfs=0 disables the VFS attempt (design-gpu.md K15). PE_parse_boot_argn
+     * writes the parsed value into its argument, so test presence via the return value
+     * and disable only when the argument is present AND zero. */
+    int vfsEn = 1;
+    const bool vfsArgPresent = PE_parse_boot_argn("mali-fw-vfs", &vfsEn, sizeof(vfsEn));
+    int gpuAddon = 0;
+    const bool gpuAddonOn = PE_parse_boot_argn("gpu-addon", &gpuAddon, sizeof(gpuAddon)) && gpuAddon == 1;
 
-    if (!vfsDisabled) {
+    if (!(vfsArgPresent && vfsEn == 0) && gpuAddonOn) {
         /* The GPU addon install lands on the Data volume early in boot, while this
          * probe is late; retry briefly anyway to cover ordering overlap (design-gpu.md
-         * flags VFS-vs-driver timing as the reason .inc was preferred). */
-        for (int attempt = 1; attempt <= 10; ++attempt) {
+         * flags VFS-vs-driver timing as the reason .inc was preferred). 40 x 250 ms:
+         * this runs on a kernel worker thread, and a slow fsck on the Data volume can
+         * legitimately hold the addon install back for seconds. */
+        constexpr int kMaliFwVfsAttempts = 40;
+        for (int attempt = 1; attempt <= kMaliFwVfsAttempts; ++attempt) {
             vnode_t vp = nullptr;
             if (vnode_lookup(kMaliFwVfsPath, 0, &vp, vfs_context_kernel()) == 0 && vp) {
                 off_t fsize = 0;
@@ -340,29 +348,31 @@ static uint8_t *loadMaliFwFromVfs(size_t *len_out) {
                             if (!bad) {
                                 vnode_put(vp);
                                 *len_out = sz;
+                                uint32_t fileIface = 0;
+                                memcpy(&fileIface, buf + 8, 4);
                                 IOLog("Tb375fcMali: loaded mali_csffw.bin from VFS %s (%zu B, magic=0x%x, iface=0x%08x)\n",
-                                      kMaliFwVfsPath, sz, *reinterpret_cast<const uint32_t *>(buf), kMaliFwIfaceVer);
+                                      kMaliFwVfsPath, sz, *reinterpret_cast<const uint32_t *>(buf), fileIface);
                                 return buf;
                             }
-                            IOLog("Tb375fcMali: VFS %s rejected (%s mismatch), attempt %d\n",
-                                  kMaliFwVfsPath, bad, attempt);
-                        } else {
-                            IOLog("Tb375fcMali: VFS %s read failed (resid %d), attempt %d\n",
+                            if (attempt == kMaliFwVfsAttempts)
+                                IOLog("Tb375fcMali: VFS %s rejected (%s mismatch) after %d attempts\n",
+                                      kMaliFwVfsPath, bad, attempt);
+                        } else if (attempt == kMaliFwVfsAttempts) {
+                            IOLog("Tb375fcMali: VFS %s read failed (resid %d) after %d attempts\n",
                                   kMaliFwVfsPath, resid, attempt);
                         }
                         IOFreeData(buf, sz);
                     }
-                } else {
-                    IOLog("Tb375fcMali: VFS %s wrong size %lld (want %zu), attempt %d\n",
+                } else if (attempt == kMaliFwVfsAttempts) {
+                    IOLog("Tb375fcMali: VFS %s wrong size %lld (want %zu) after %d attempts\n",
                           kMaliFwVfsPath, static_cast<long long>(fsize), sz, attempt);
                 }
                 vnode_put(vp);
-            } else if (attempt == 1) {
-                IOLog("Tb375fcMali: VFS %s not present yet (gpu-addon installed bare name?)\n", kMaliFwVfsPath);
             }
-            IOSleep(100);
+            IOSleep(250);
         }
-        IOLog("Tb375fcMali: VFS %s unavailable after 10 attempts; using embedded slot\n", kMaliFwVfsPath);
+        IOLog("Tb375fcMali: VFS %s unavailable after %d attempts; using embedded slot\n",
+              kMaliFwVfsPath, kMaliFwVfsAttempts);
     }
 
     /* Embedded fallback: stock builds carry the zero placeholder, which
