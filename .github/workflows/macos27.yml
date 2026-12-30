@@ -1138,9 +1138,12 @@ jobs:
               curl -Ls -o "$MM" https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-64
               chmod +x "$MM"
               export MAMBA_ROOT_PREFIX="$RUNNER_TEMP/mamba-root"
-              "$MM" create -y -p "$RUNNER_TEMP/llvmtools" -c conda-forge llvm
+              # conda-forge "llvm" on osx-64 is an 18 kB metapackage (libraries only); the tools
+              # live in "llvm-tools", whose last osx-64 build that actually ships the binaries
+              # (bin/llvm-objcopy verified in the package payload) is 18.1.8 h9ce406d_1.
+              "$MM" create -y -p "$RUNNER_TEMP/llvmtools" -c conda-forge "llvm-tools=18.1.8=h9ce406d_1"
               test -x "$RUNNER_TEMP/llvmtools/bin/llvm-objcopy" \
-                || { echo "::error::conda-forge llvm has no llvm-objcopy"; exit 1; }
+                || { echo "::error::conda-forge llvm-tools has no llvm-objcopy"; exit 1; }
               echo "$RUNNER_TEMP/llvmtools/bin" >> "$GITHUB_PATH"
             fi
           fi
