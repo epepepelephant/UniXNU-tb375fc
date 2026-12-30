@@ -48,6 +48,11 @@ on:
         type: choice
         options: ["auto", "macos-26", "macos-26-intel"]
         default: "auto"
+      runner_gpu_addon:
+        description: "Runner pool for the gpu-addon job: the build is fully cross-compiled (-target arm64e-*), so macos-26-intel is an exact fallback when the arm64 pool cannot hand out a runner"
+        type: choice
+        options: ["macos-26", "macos-26-intel"]
+        default: "macos-26"
 
 permissions:
   contents: read
@@ -1054,7 +1059,7 @@ jobs:
   # and no kernel argument sets gpu-addon=1.
   gpu-addon:
     if: inputs.job == 'gpu-addon'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner_gpu_addon || 'macos-26' }}
     timeout-minutes: 180
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
