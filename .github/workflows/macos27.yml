@@ -1116,14 +1116,27 @@ jobs:
           xcodebuild -version; sw_vers; uname -m
 
       - name: Install build tools (llvm, meson, ninja, rust-src)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew install llvm ninja
+          # Xcode 26 already ships the LLVM binutils the builder needs (llvm-objcopy sits next to
+          # `xcrun -f clang`).  Homebrew ships no llvm bottle for macOS 26 on Intel, where
+          # `brew install llvm` silently degrades to a multi-hour source build (two runners
+          # stalled >25 min there), so brew is only the fallback when Xcode lacks the tool.
+          XCTBIN="$(dirname "$(xcrun -f clang)")"
+          if [ -x "$XCTBIN/llvm-objcopy" ]; then
+            echo "$XCTBIN" >> "$GITHUB_PATH"
+          else
+            brew install llvm
+          fi
+          command -v ninja >/dev/null 2>&1 || brew install ninja
           python3 -m pip install --quiet meson mako pyyaml packaging
           if ! command -v rustup >/dev/null; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$PATH"
+          export PATH="$HOME/.cargo/bin:$XCTBIN:$PATH"
           rustup component add rust-src
           rustc --version; cargo --version; meson --version; ninja --version
           command -v llvm-objcopy >/dev/null || { echo "::error::llvm-objcopy missing"; exit 1; }
@@ -1146,7 +1159,7 @@ jobs:
         env:
           FRAMEWORK_SHA: ${{ steps.check.outputs.framework_sha }}
         run: |
-          export PATH="$HOME/.cargo/bin:$(brew --prefix llvm)/bin:$PATH"
+          export PATH="$HOME/.cargo/bin:$(dirname "$(xcrun -f clang)"):$PATH"
           # --upstream/--mesa-src take REPO@<sha>: the builder fetches them into work/ and verifies
           # the checked-out commit against its own pinned constants.
           python3 device/gpu-addon/tools/build-gpu-addon.py \
