@@ -224,7 +224,23 @@ kernel_args = ["-v", "serial=3", "debug=0x14e", "use_contiguous_hint=0", "vc-tex
                "tbsys_lba=31772416", "tbsys_blocks=712192",
                "tbsys_uuid=6678E466-2F88-4C56-9408-DC7361BAA0BA",
                "tbapp_lba=32484608", "tbapp_blocks=13312",
-               "tbapp_uuid=F2AEA010-C8EB-4AF8-92A9-4B90781CD668"]
+               "tbapp_uuid=F2AEA010-C8EB-4AF8-92A9-4B90781CD668",
+               # GPU addon enablement (2026-12-30, docs/gpu-bundle-delivery.md): gpu-addon=1 makes
+               # native_owner_macos_gpu_addon() install the payload addon on every boot
+               # (GPUBundles/ -> Data /Library/GPUBundles protected with com.apple.rootless =
+               # KernelExtensionManagement + SF_RESTRICTED, Library/ -> /Library, everything else
+               # below /private/var/ngpu); mali=4 is the Tb375fcMaliProbeGlue gate that starts
+               # GPUEB/Mali-G615 and publishes the AGXAccelerator with MetalPluginName=NativeAdrenoMetal.
+               # gpu-bundle-system stays OFF (no union over /System/Library/Extensions). Dropping both
+               # arguments bypasses the whole path again. The addon slot: with [payload.runtime]
+               # gpu_addon = false the framework builds the boot shims plus its desktop sidecar addon,
+               # so a plain CI payload installs only those compat files. The Mali bundle travels in a
+               # host-composed payload instead (R5): a merged addon (sidecar + NativeAdrenoMetal,
+               # addon-add-dir.py) and an owner trust cache carrying its CDHash
+               # (trust-append-module.py), built with ./unixnu build payload --gpu-addon <merged>
+               # --owner-trust-cache <trust> on a local copy whose gpu_addon is set to true; it stays
+               # false here so CI never builds the framework's own Adreno plugin.
+               "gpu-addon=1", "mali=4"]
 # ---- optional signed-RootPolicies variant; NOT enabled, the defaults above stay in force ----
 # Prerequisites (all of them, otherwise the kernel panics at "signed policy handoff rejected"):
 #   * package/SourceRootPolicies.cpp with the header-only path (reads the bare hash table from the
