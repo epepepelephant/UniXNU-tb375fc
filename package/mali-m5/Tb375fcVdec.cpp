@@ -3811,6 +3811,22 @@ extern "C" void tb375fc_vdec_init_async(void) {
     if (__atomic_exchange_n(&gVdec.started, 1u, __ATOMIC_ACQ_REL) != 0u) {
         return;
     }
+    /* TB375FC device repository (2026-12-29): default OFF. The imported file enabled M1
+     * bring-up when the boot-arg was absent; this repository keeps every optional driver
+     * inert without an explicit boot-arg, so vdec=1 (M1) / vdec=2 (M1 + M2 self-test) is
+     * required. The gate now runs before any allocation, matching the file header's
+     * "0 or omitted -> single log line, zero MMIO/SMC/memory touches" contract: with the
+     * driver off the tables and the lock stay NULL and every selector returns an error. */
+    uint32_t vdecEn = 0u;
+    const bool hasArg = PE_parse_boot_argn("vdec", &vdecEn, sizeof(vdecEn));
+    gVdec.bootArgMode = hasArg ? vdecEn : 0u;
+    gVdec.status.boot_arg_mode = gVdec.bootArgMode;
+
+    if (gVdec.bootArgMode == 0u) {
+        IOLog("Tb375fcVdec: disabled (vdec=0 or boot-arg absent)\n");
+        return;
+    }
+
     gVdec.allocs = static_cast<VdecDmaBuf *>(IOMallocZeroData(sizeof(VdecDmaBuf) * kVdecMaxAllocs));
     gVdec.sessions = static_cast<VdecSession *>(IOMallocZeroData(sizeof(VdecSession) * kVdecMaxSessions));
     gVdec.apiLock = IOLockAlloc();
@@ -3820,16 +3836,6 @@ extern "C" void tb375fc_vdec_init_async(void) {
     }
     gVdec.nextSessionId = 1u;
     gVdec.nextCtxId = 2u; /* ctxId=1 used by M2 boot self-test */
-
-    uint32_t vdecEn = 1u; /* M1 default-on (protected by PD7/PD8 power-guard); pass vdec=0 to disable */
-    const bool hasArg = PE_parse_boot_argn("vdec", &vdecEn, sizeof(vdecEn));
-    gVdec.bootArgMode = hasArg ? vdecEn : 1u;
-    gVdec.status.boot_arg_mode = gVdec.bootArgMode;
-
-    if (gVdec.bootArgMode == 0u) {
-        IOLog("Tb375fcVdec: disabled via boot-arg vdec=0\n");
-        return;
-    }
 
     thread_t th = THREAD_NULL;
     if (kernel_thread_start(vdecM1Worker, nullptr, &th) == KERN_SUCCESS && th != THREAD_NULL) {
