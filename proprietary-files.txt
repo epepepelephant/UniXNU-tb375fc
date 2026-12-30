@@ -25,3 +25,14 @@ firmware/WIFI_RAM_CODE_soc7_0_1_1.bin | /vendor/firmware/WIFI_RAM_CODE_soc7_0_1_
 firmware/soc7_0_ram_wmmcu_1_1_hdr.bin | /vendor/firmware/soc7_0_ram_wmmcu_1_1_hdr.bin (Wi-Fi MCU) on stock TB375FC; provisional, hash pending root capture | TBD_provisional | network
 firmware/soc7_0_ram_mcu_1_1_hdr.bin | /vendor/firmware/soc7_0_ram_mcu_1_1_hdr.bin (Bluetooth MCU) on stock TB375FC; provisional, hash pending root capture | TBD_provisional | network
 firmware/soc7_0_ram_bt_1_1_hdr.bin | /vendor/firmware/soc7_0_ram_bt_1_1_hdr.bin (Bluetooth firmware) on stock TB375FC; provisional, hash pending root capture | TBD_provisional | network
+
+# Audio (4x Awinic AW883xx SmartPA on I2C6 0x11280000, addresses 0x34-0x37)
+# NOT required by package/audio-m9: the ported driver runs the amplifiers in DSP-bypass
+# mode (SYSCTRL.DSPBY = 1) and needs no tuning container. The entries below exist only
+# for a later DSP-mode experiment, which would fill package/audio-m9/aw883xx_fw_slot.h
+# locally; the containers themselves are never committed.
+# provisional: listed in /vendor/firmware, contents not readable without root
+firmware/aw883xx_acf_gyt.bin | /vendor/firmware/aw883xx_acf_gyt.bin on stock TB375FC; optional (DSP mode only); provisional, hash pending root capture | TBD_provisional | audio
+firmware/aw883xx_acf_yc.bin | /vendor/firmware/aw883xx_acf_yc.bin on stock TB375FC; optional (DSP mode only); provisional, hash pending root capture | TBD_provisional | audio
+firmware/awinic_params.bin | /vendor/firmware/awinic_params.bin on stock TB375FC; optional (DSP mode only); provisional, hash pending root capture | TBD_provisional | audio
+firmware/awinic_sinwave_params.bin | /vendor/firmware/awinic_sinwave_params.bin on stock TB375FC; optional (DSP mode only); provisional, hash pending root capture | TBD_provisional | audio

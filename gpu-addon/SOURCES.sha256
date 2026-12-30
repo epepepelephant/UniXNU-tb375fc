@@ -1,0 +1,54 @@
+# gpu-addon/SOURCES.sha256 - provenance manifest for the vendored Mali-G615 Metal user-space sources.
+# Columns (tab separated): path, sha256, bytes, spdx-in-file, origin, upstream-path, nativemetal-counterpart,
+#   nativemetal-overlap (share of the file's distinctive lines that also occur in the named NativeMetal file).
+# origin values:
+#   native-metal-derived   a large share (21%-100%) of the file's lines also occurs in UniXNU/NativeMetal
+#                         (BSD-2-Clause-Patent). The copy carries an MIT SPDX line, which is not a valid
+#                         relicense of that pre-existing content, so the file is distributed here under
+#                         BSD-2-Clause-Patent (repository LICENSE) and the MIT line is kept as the downstream
+#                         author's statement about their own changes.
+#   liimagination-original <=5% overlap with NativeMetal/AdrenoMetal; MIT as declared in the file.
+#   mesa-third-party       Mesa genxml file with a Collabora copyright header (MIT).
+# upstream-path is relative to liimagination/UniXNU-tb375fc @ f9488f91b54eb75d7fba26a50196ab9034852e4b.
+# nativemetal-* columns are relative to UniXNU/NativeMetal; overlap was measured against the local checkout
+# 6e484f522ef620d1fa93a58a32f3f27ea054b43e (components.toml pins 677cdbbbf86035ee912ffb716b95d8339c5664fe).
+air-to-valhall/include/air_to_nir/air_cache_cabi.h	8e95c6089bef5344c46c0b240289e1c058d1dcd5d85a6858fa07f3130bdd283e	3033	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/include/air_to_nir/air_cache_cabi.h	cpp/air-to-nir/include/air_to_nir/air_cache_cabi.h	94%
+air-to-valhall/include/air_to_nir/air_module.hpp	f78fd0246006a61d13cd80e4b3db2cf1f5248e3853003c97abbb164b66c402f2	11867	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/include/air_to_nir/air_module.hpp	cpp/air-to-nir/include/air_to_nir/air_module.hpp	99%
+air-to-valhall/include/air_to_nir/air_to_nir.hpp	0ded4d8128034294a9cbb12a23447c725d92fcaef0b6d36524fdee65f194ef4f	6387	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/include/air_to_nir/air_to_nir.hpp	cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp	95%
+air-to-valhall/include/air_to_nir/air_to_nir_cabi.h	12dc57b77803f73a18df4890dd4725344ca4cb8797778b9edb83f389139abc0c	29238	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/include/air_to_nir/air_to_nir_cabi.h	cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h	97%
+air-to-valhall/include/air_to_nir/bitcode_reader.hpp	f38f37fa7ab69f0cde56c25e66847bab055546082aaa52488b2a4af36f4ecb94	744	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/include/air_to_nir/bitcode_reader.hpp	cpp/air-to-nir/include/air_to_nir/bitcode_reader.hpp	93%
+air-to-valhall/include/air_to_nir/mali_valhall_meta.h	53615a739254ac41aa1bf0480b052a5c538057b05945bf5944dc7800a2f3ddb5	10652	MIT	liimagination-original	drivers/ipados27-nativemali/air-to-valhall/include/air_to_nir/mali_valhall_meta.h	-	-
+air-to-valhall/include/air_to_nir/mtlb_parser.hpp	ae8d0ee21f599144e9308b9c2b1e3cddf503074672ca1a1ea6d49f546b2143de	1800	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/include/air_to_nir/mtlb_parser.hpp	cpp/air-to-nir/include/air_to_nir/mtlb_parser.hpp	95%
+air-to-valhall/src/air_cache.cpp	5433416a4da6399429dd46e70c6a9d5793f97e275b8208f7a9544f6e78fbe408	46937	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/src/air_cache.cpp	cpp/air-to-nir/src/air_cache.cpp	93%
+air-to-valhall/src/air_metadata.cpp	b478333f78fc62e3928d6410405a026923379d669467534d5378cf18cc2f61b6	28126	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/src/air_metadata.cpp	cpp/air-to-nir/src/air_metadata.cpp	100%
+air-to-valhall/src/air_to_nir.cpp	bc438313378ed97e908cb95929a193e55ffb6266bfb884a5741a1246b66bb15d	590472	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/src/air_to_nir.cpp	cpp/air-to-nir/src/air_to_nir.cpp	95%
+air-to-valhall/src/air_to_nir_cabi.cpp	be46bd403d6072b03de50230ca7414cbfa0978d5f8a177d6392796940694784f	88115	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/src/air_to_nir_cabi.cpp	cpp/air-to-nir/src/air_to_nir_cabi.cpp	95%
+air-to-valhall/src/air_to_nir_internal.hpp	5047363fa3c1f618c6b43b5619b4aa64e05b4ec4069d06458423e8cc5b81a11e	1668	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/src/air_to_nir_internal.hpp	cpp/air-to-nir/src/air_to_nir_internal.hpp	76%
+air-to-valhall/src/bitcode_reader.cpp	bb86388f77daf6109496ce5b8f2d8a77d46e91e9db4a62ad9372d3cb651abb81	100397	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/src/bitcode_reader.cpp	cpp/air-to-nir/src/bitcode_reader.cpp	97%
+air-to-valhall/src/mtlb_parser.cpp	51e009a42c9b44c8138452d26ff4e914a1f768c8de42b5e069927db9cb27a2cf	17136	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/src/mtlb_parser.cpp	cpp/air-to-nir/src/mtlb_parser.cpp	97%
+air-to-valhall/src/valhall_pipeline.cpp	4c84d52fb4daeacb36ad05d3cdb17bdb76399e23f2da6325d8508960c6a1c01f	72941	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/src/valhall_pipeline.cpp	cpp/air-to-nir/src/ir3_pipeline.cpp	21%
+air-to-valhall/tests/cleanroom_sibling_mtlb_fixture.hpp	d999092bd9cc2e8f0f6aef13f1eae8bd5b50da69479acfffe5b0b08089fecc4b	79534	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/tests/cleanroom_sibling_mtlb_fixture.hpp	cpp/air-to-nir/tests/cleanroom_sibling_mtlb_fixture.hpp	100%
+air-to-valhall/tests/reflection_fixture.hpp	b6e0ed32bd72b618445674b13abd137b297132f56949643f6ca682b07d741995	22110	MIT	native-metal-derived	drivers/ipados27-nativemali/air-to-valhall/tests/reflection_fixture.hpp	cpp/air-to-nir/tests/reflection_fixture.hpp	100%
+air-to-valhall/tests/test_air_to_valhall.cpp	23c526f2b7cae1dc1cebf6ebb4edd2aa56524e134ff5c4a4d21ea853ff5b5ff2	51987	MIT	liimagination-original	drivers/ipados27-nativemali/air-to-valhall/tests/test_air_to_valhall.cpp	-	-
+csf-mali-v11/include/csf_mali_v11/csf_mali_v11_cabi.h	714e85f9da446490f9bbe991a47b0a657241f2c6d4557a2024f3bfc4924de26c	7723	MIT	liimagination-original	drivers/ipados27-nativemali/csf-mali-v11/include/csf_mali_v11/csf_mali_v11_cabi.h	-	-
+csf-mali-v11/include/csf_mali_v11/descriptors_mali_v11.h	2c9756cca38a6f17b82b24d4ddbe09bef34cb7b49f535649f59d7a797f0f5a13	10428	MIT	liimagination-original	drivers/ipados27-nativemali/csf-mali-v11/include/csf_mali_v11/descriptors_mali_v11.h	-	-
+csf-mali-v11/src/csf_mali_v11.c	ef4fc8a6c6ff3096d87564fe76a633b1ac111673d45a517b65ae98ccffd32981	188929	MIT	liimagination-original	drivers/ipados27-nativemali/csf-mali-v11/src/csf_mali_v11.c	-	-
+csf-mali-v11/src/csf_mali_v11_ctx.h	28622fb9bb7416e54f98d52dedd89ed57802a1befe3c1ff1eaca981ff759b208	5545	MIT	liimagination-original	drivers/ipados27-nativemali/csf-mali-v11/src/csf_mali_v11_ctx.h	-	-
+csf-mali-v11/src/csf_mali_v11_shaders.c	3cb894f150ae72c0b64a8b2beab9c10e60376148989a37e9a1d30408375bc6ab	31700	MIT	liimagination-original	drivers/ipados27-nativemali/csf-mali-v11/src/csf_mali_v11_shaders.c	-	-
+csf-mali-v11/src/descriptors_mali_v11.c	788843bb89a3441e242bbf79f3d201c9cda1b2ce95fd9ebdaad65a602ef36cf1	43820	MIT	liimagination-original	drivers/ipados27-nativemali/csf-mali-v11/src/descriptors_mali_v11.c	-	-
+csf-mali-v11/src/mali_v11_internal.h	7d7f053f9c0fa50d7c7e1d4f32e71aad93f0479d55c3d6feb4db5a72b0ff96f8	2475	MIT	liimagination-original	drivers/ipados27-nativemali/csf-mali-v11/src/mali_v11_internal.h	-	-
+csf-mali-v11/tests/test_csf_mali_v11.cpp	37437cdc16d6c9173c00ae7442524e064fa4b70bd1041ececc7e815c5f8f9821	68875	MIT	liimagination-original	drivers/ipados27-nativemali/csf-mali-v11/tests/test_csf_mali_v11.cpp	-	-
+objc/NativeMaliMetalV2.mm	82d3765257e7cf00e1fc9674a63e109dc289d2dbe773acbdccbec530d889993d	1570727	MIT	native-metal-derived	drivers/ipados27-nativemali/objc/NativeMaliMetalV2.mm	objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm	83%
+objc/NativeMaliMetalV2FFI.h	ebcee9a1d54ce7b980b42402dec9f2db0efde0a3176239641f3fedfb0ca218e0	51579	MIT	native-metal-derived	drivers/ipados27-nativemali/objc/NativeMaliMetalV2FFI.h	objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h	97%
+objc/Tb375fcIos27Tunings.mm	0b76e2394ef515823fb70e817c98a4dfaf9039c3107247b1836047b598edede1	231200	MIT	liimagination-original	drivers/ipados27-nativemali/objc/Tb375fcIos27Tunings.mm	-	-
+objc/mali_a740_desc_compat.h	897edc9b5abb725f623f0e5a56f3bfb5aa88a865ac757e12a1e40b548eefe91f	7198	MIT	liimagination-original	drivers/ipados27-nativemali/objc/mali_a740_desc_compat.h	-	-
+panvk-darwin/panthor_darwin_shim.c	461c1f000e70dad8db6cbafcc3b60de376efd3ba82ff5092ca8b66e1fb44cf47	66457	MIT	liimagination-original	userspace/panvk-darwin/panthor_darwin_shim.c	-	-
+panvk-darwin/v11.xml	062d8a2eefa8a571eb7fd625ba81dca724707fbdad548f384ee714cae64e867b	111626	MIT	mesa-third-party	userspace/panvk-darwin/v11.xml	-	-
+panvk-darwin/xf86drm.h	4f9b76b5d32f99e1cf84424ffd32fe38b9b4fcbd4ced9a1bb283f46ed54eac8a	4500	MIT	liimagination-original	userspace/panvk-darwin/xf86drm.h	-	-
+schema/include/native_metal/command_batch.h	3a92645e4f77d5da97b3caa4f27941df181299b78efd4828a1031f009c54291a	41101	MIT	native-metal-derived	drivers/ipados27-nativemali/schema/include/native_metal/command_batch.h	schema/include/native_metal/command_batch.h	99%
+schema/include/native_metal/fence_contract.h	6237484229b9c34b1ec380889d5a7dc3e5c8aa9e9d8f29d027c60e7471731030	2387	MIT	native-metal-derived	drivers/ipados27-nativemali/schema/include/native_metal/fence_contract.h	schema/include/native_metal/fence_contract.h	98%
+schema/include/native_metal/resource_contract.h	6d393faa26d796b59bb111faffdd891eb5327eb38b1e6477591d27493290bcce	11761	MIT	native-metal-derived	drivers/ipados27-nativemali/schema/include/native_metal/resource_contract.h	schema/include/native_metal/resource_contract.h	82%
+schema/include/native_metal/rpc_protocol.h	7e15da0d8385815246be54e2becb9504e8928e1ecbc44c558695bcb47722b2c3	7458	MIT	native-metal-derived	drivers/ipados27-nativemali/schema/include/native_metal/rpc_protocol.h	schema/include/native_metal/rpc_protocol.h	99%
+schema/tests/schema_layout_test.cpp	0d1e2e793b7e36e6338fee468aadb06781a2a5713dceca08357bcc9398c1bdeb	14322	MIT	native-metal-derived	drivers/ipados27-nativemali/schema/tests/schema_layout_test.cpp	schema/tests/schema_layout_test.cpp	96%
+vdec/Tb375fcVideoToolbox.mm	929a5481cb14ba5219967d3e94487dd00a51ee85d177ea65084e2dc0a7617f53	107852	MIT	liimagination-original	drivers/ipados27-nativemali/vdec/Tb375fcVideoToolbox.mm	-	-
+vdec/mm21_detile.h	8f65ee6b35b39d0a4049f044f217d5f10031e6fda057af40bce1952d2fbdaad3	16123	MIT	liimagination-original	drivers/ipados27-nativemali/vdec/mm21_detile.h	-	-
