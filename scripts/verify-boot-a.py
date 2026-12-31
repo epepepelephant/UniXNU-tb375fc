@@ -741,6 +741,23 @@ def decode_stream(data, hdr, ck, summary, opts):
             ck.check(phase, 'D2 max compressed block <= 8 MiB', True,
                      max(b['comp'] for b in blocks),
                      max(b['comp'] for b in blocks) <= 8 * 1024 * 1024)
+            try:
+                import lz4.block as _lb
+                mism, pos = 0, 0
+                for b in blocks:
+                    cdec = _lb.decompress(kernel[b['off']:b['off'] + b['comp']],
+                                          uncompressed_size=b['raw'])
+                    if cdec != stream[pos:pos + b['raw']]:
+                        mism += 1
+                    pos += b['raw']
+                ck.check(phase, 'D2b per-block cross-check against liblz4 (C)',
+                         '0 mismatching blocks',
+                         f'{mism} mismatching of {len(blocks)}', mism == 0)
+            except ImportError:
+                ck.info(phase, 'D2b liblz4 cross-check',
+                        'skipped (python-lz4 not installed; bundled decoder only)')
+            except Exception as e:
+                ck.check(phase, 'D2b liblz4 cross-check', '0 mismatch', f'error {e}', False)
             ck.info(phase, 'D3 LZ4 blocks', len(blocks))
     except (ValueError, zlib.error, lzma.LZMAError) as e:
         ck.check(phase, 'D1 stream decode', 'success', f'error: {e}', False)
