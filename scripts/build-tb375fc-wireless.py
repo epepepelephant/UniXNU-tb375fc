@@ -72,6 +72,13 @@ def main():
 
     # 1. ConnSys + Wi-Fi engine (metaclass constructor deferred, registered on demand)
     cs_o = out / "Tb375fcConnSys.o"
+    # DMA audit 2026-12-31: io_copy_to() must never take a WC memcpy shortcut again.
+    # wimg_to_pte() downgrades VM_WIMG_WCOMB to Device-GRE for PAs outside
+    # is_dram_addr()/pa_valid() (EMI 0x8CC00000, Wi-Fi DMA pool 0x8D900000), and
+    # memcpy's unaligned overlapping-tail stp faults with ESR 0x96000061.
+    cs_src = (device / "package/wireless/Tb375fcConnSys.cpp").read_text()
+    if "memcpy(reinterpret_cast<void *>(dst_va)" in cs_src:
+        raise SystemExit("Tb375fcConnSys.cpp io_copy_to() has the WC memcpy shortcut again (ESR 0x96000061 trap)")
     compile(device / "package/wireless/Tb375fcConnSys.cpp", cxx_rec, cs_o, wifi_inc)
     cs_late = out / "Tb375fcConnSys.late.o"
     gop_mod.defer_constructor(cs_o, cs_late, "__GLOBAL__sub_I_Tb375fcConnSys.cpp")

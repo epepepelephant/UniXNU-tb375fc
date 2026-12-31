@@ -149,12 +149,18 @@ static void io_copy_from(void *dst, uintptr_t src_va, uint32_t len) {
 }
 
 static void io_copy_to(uintptr_t dst_va, const void *src, uint32_t len, bool is_wc) {
+    /* DMA audit 2026-12-31: kIOMapWriteCombineCache does NOT guarantee Normal-NC here.
+     * wimg_to_pte() (osfmk/arm/pmap/pmap.c; the zzzz-sheng patch keeps the else branch)
+     * downgrades VM_WIMG_WCOMB to Device-GRE (CACHE_ATTRINDX_POSTED_COMBINED_REORDERED,
+     * MAIR 0x0C) for every PA that is neither is_dram_addr() nor pa_valid(): our EMI
+     * (0x8CC00000) and Wi-Fi DMA pool (0x8D900000) are both, so memcpy()'s unaligned
+     * overlapping-tail stp would fault with ESR 0x96000061 (same-device yuannengliang
+     * real machine, their public fix df2fda8). Always use strictly 4-byte-aligned
+     * volatile 32-bit stores: valid on Device-GRE and Normal-NC alike. is_wc only
+     * records the requested cache option (reported to the registry) and no longer
+     * selects a copy path. */
+    (void)is_wc;
     const auto *s = static_cast<const uint8_t *>(src);
-    if (is_wc) {
-        memcpy(reinterpret_cast<void *>(dst_va), s, len);
-        __asm__ volatile("dsb sy" ::: "memory");
-        return;
-    }
     uint32_t i = 0;
     while (i < len && ((dst_va + i) & 3u) != 0u) {
         uintptr_t a = (dst_va + i) & ~3ULL;
