@@ -1,0 +1,13 @@
+@echo off
+setlocal
+set "SCRIPT_DIR=%~dp0"
+set "PS_SCRIPT=%SCRIPT_DIR%tb375fc-agent-entry.ps1"
+
+if not exist "%PS_SCRIPT%" (
+    echo [FAIL] Missing PowerShell entry script: "%PS_SCRIPT%"
+    exit /b 2
+)
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %*
+set "EXIT_CODE=%ERRORLEVEL%"
+exit /b %EXIT_CODE%
