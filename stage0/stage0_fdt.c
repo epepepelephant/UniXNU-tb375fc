@@ -119,6 +119,17 @@ static int path_split(const char *path, const char **parts, int max)
   return n;
 }
 
+static size_t fdt_strnlen(const uint8_t *p, const uint8_t *end)
+{
+  size_t n = 0;
+  size_t max = (size_t)(end - p);
+
+  while (n < max && p[n] != '\0') {
+    n++;
+  }
+  return n;
+}
+
 static size_t part_len(const char *p)
 {
   size_t n = 0;
@@ -146,8 +157,18 @@ static int fdt_path_offset(const void *fdt, const char *path)
     p += 4;
     if (token == FDT_BEGIN_NODE) {
       const char *name = (const char *)p;
-      size_t len = stage0_strlen(name);
+      size_t max_len = (size_t)(end - p);
+      size_t len = fdt_strnlen(p, end);
+      size_t advance;
       int match = 0;
+
+      if (len == max_len) {
+        return -1;
+      }
+      advance = (len + 4u) & ~3u;
+      if (advance < len || max_len < advance) {
+        return -1;
+      }
 
       /*
         depth 0 is the root node (empty name) and is never compared, so the
@@ -161,7 +182,7 @@ static int fdt_path_offset(const void *fdt, const char *path)
         return (int)(p - 4 - base);
       }
       depth++;
-      p += (len + 4) & ~3u;
+      p += advance;
     } else if (token == FDT_END_NODE) {
       if (depth > 0) {
         depth--;
@@ -217,8 +238,19 @@ static const void *fdt_get_prop(const void *fdt, int node_off, const char *name,
 
     p += 4;
     if (token == FDT_BEGIN_NODE) {
+      size_t max_len = (size_t)(end - p);
+      size_t len = fdt_strnlen(p, end);
+      size_t advance;
+
+      if (len == max_len) {
+        return NULL;
+      }
+      advance = (len + 4u) & ~3u;
+      if (advance < len || max_len < advance) {
+        return NULL;
+      }
       depth++;
-      p += (stage0_strlen((const char *)p) + 4) & ~3u;
+      p += advance;
     } else if (token == FDT_END_NODE) {
       depth--;
       if (depth <= 0) {
@@ -244,13 +276,17 @@ static const void *fdt_get_prop(const void *fdt, int node_off, const char *name,
         return NULL;
       }
 
-      if (depth == 1 && nameoff < size_strings &&
-          stage0_strncmp(strings + nameoff, name,
-                         stage0_strlen(name) + 1) == 0) {
-        if (out_len != NULL) {
-          *out_len = len;
+      {
+        size_t name_len = stage0_strlen(name);
+
+        if (depth == 1 && nameoff < size_strings &&
+            (size_t)(size_strings - nameoff) >= name_len + 1u &&
+            stage0_strncmp(strings + nameoff, name, name_len + 1u) == 0) {
+          if (out_len != NULL) {
+            *out_len = len;
+          }
+          return value;
         }
-        return value;
       }
       p = value + padded;
     } else if (token == FDT_NOP) {

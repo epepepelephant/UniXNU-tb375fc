@@ -528,10 +528,11 @@ uint32_t qbt_transport_receive(const uint8_t *buffer, uint32_t length)
         }
         const uint8_t *frame = sk_h4; /* sk_h4 still holds the frame bytes */
         bool have_client = sk_client;
+        uint32_t unit = sk_unit;
         lck_spin_unlock(sk_lock);
 
         if (frame_len > 0U && have_client && sk_ctlref != NULL) {
-            errno_t erc = ctl_enqueuedata(sk_ctlref, sk_unit, (void *)frame, frame_len, 0U);
+            errno_t erc = ctl_enqueuedata(sk_ctlref, unit, (void *)frame, frame_len, 0U);
             if (erc != 0) {
                 /* Client receive buffer full: drop this frame and count it;
                  * the history ring keeps it for the next reconnect. */

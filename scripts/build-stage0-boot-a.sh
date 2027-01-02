@@ -84,7 +84,7 @@ stock_bytes=$(stat -c %s "$stock")
 
 out_abs=$(realpath -m "$out")
 case "$out_abs" in
-  "$repo"/*) die "--out is inside the repository ($repo); the image embeds vendor firmware and must stay out of it" ;;
+  "$repo"|"$repo"/*) die "--out is inside the repository ($repo); the image embeds vendor firmware and must stay out of it" ;;
 esac
 [ "$out_abs" != "$(realpath -m "$boot")" ]  || die "--out must not be the input boot.img"
 [ "$out_abs" != "$(realpath -m "$stock")" ] || die "--out must not be the stock boot.img"
@@ -111,7 +111,7 @@ py=$(pick_python) || die "no Python >= 3.11 with tomllib and python-lz4 found (s
 if [ -n "$workdir" ]; then
   workdir=$(realpath -m "$workdir")
   case "$workdir" in
-    "$repo"/*) die "--workdir is inside the repository ($repo); intermediates embed vendor firmware" ;;
+    "$repo"|"$repo"/*) die "--workdir is inside the repository ($repo); intermediates embed vendor firmware" ;;
   esac
   mkdir -p "$workdir"
 else
@@ -153,19 +153,25 @@ fi
   --timeout-ms "$timeout_ms"
 
 # --- 3) finalize: 64 MiB partition image, stock vbmeta relocated, AVBf footer
+# Stage to a temp file in the destination directory and only move to --out
+# after read-back verification and the 6 MiB free-tail gate pass.
+staged_out=$(mktemp "$(dirname "$out_abs")/.$(basename "$out_abs").stage.XXXXXX")
+cleanup_staged() { [ -n "${staged_out:-}" ] && rm -f "$staged_out"; }
+trap cleanup_staged EXIT
+
 "$py" "$repo/ci/finalize-boot-a.py" \
   --boot "$workdir/boot-stage0.img" \
   --stock-partition "$stock" \
-  --out "$out_abs" \
+  --out "$staged_out" \
   --report "$workdir/boot_a-final.json"
 
-# --- 4) re-read the output: sha256 + capacity margins ------------------------
-"$py" - "$out_abs" "$workdir" "$boot" "$stock" "$label" "$summary_path" <<'PY'
+# --- 4) re-read the staged output: sha256 + capacity margins -----------------
+"$py" - "$staged_out" "$out_abs" "$workdir" "$boot" "$stock" "$label" "$summary_path" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
 
-out, workdir, boot, stock, label = sys.argv[1:6]
-summary_path = sys.argv[6]
+staged_out, out, workdir, boot, stock, label = sys.argv[1:7]
+summary_path = sys.argv[7]
 workdir = Path(workdir)
 packed = json.loads((workdir / 'boot-stage0.json').read_text())
 final = json.loads((workdir / 'boot_a-final.json').read_text())
@@ -178,8 +184,8 @@ def sha256_file(path):
     return h.hexdigest()
 
 mib = 1048576
-size = Path(out).stat().st_size
-digest = sha256_file(out)
+size = Path(staged_out).stat().st_size
+digest = sha256_file(staged_out)
 if digest != final['out_sha256']:
     raise SystemExit(f'read-back sha256 {digest} != finalize report {final["out_sha256"]}')
 if size != final['partition_size']:
@@ -189,6 +195,12 @@ footer = 64
 free_tail = final['partition_size'] - footer - (final['vbmeta_offset'] + final['vbmeta_size'])
 inflated = packed['inflated_bytes']
 inflated_margin = packed['inflated_limit'] - inflated
+if free_tail < 4 * mib:
+    print(f'\x1b[31m   MARGIN RED LINE: {free_tail / mib:.2f} MiB < 4 MiB (no-menu finalize floor); menu builds must keep >= 6 MiB\x1b[0m', file=sys.stderr)
+if free_tail < 6 * mib:
+    print(f'\x1b[31m   MARGIN FAIL: partition margin {free_tail / mib:.2f} MiB < 6 MiB menu threshold (no-menu red line is 4 MiB)\x1b[0m', file=sys.stderr)
+    raise SystemExit('partition margin below the 6 MiB menu threshold')
+
 summary = {
     'label': label,
     'out': out,
@@ -236,11 +248,6 @@ print(f'   vbmeta           : {final["vbmeta_size"]} B @ {final["vbmeta_offset"]
       f'{final["partition_size"] - footer:#x}')
 print(f'   partition margin : {free_tail} B ({free_tail / mib:.2f} MiB) free after the vbmeta '
       f'(payload container may grow by about that much)')
-if free_tail < 4 * mib:
-    print(f'\x1b[31m   MARGIN RED LINE: {free_tail / mib:.2f} MiB < 4 MiB (no-menu finalize floor); menu builds must keep >= 6 MiB\x1b[0m', file=sys.stderr)
-if free_tail < 6 * mib:
-    print(f'\x1b[31m   MARGIN FAIL: partition margin {free_tail / mib:.2f} MiB < 6 MiB menu threshold (no-menu red line is 4 MiB)\x1b[0m', file=sys.stderr)
-    raise SystemExit('partition margin below the 6 MiB menu threshold')
 print(f'   DRAM margin      : inflated {inflated} B ({inflated / mib:.2f} MiB), limit '
       f'{packed["inflated_limit"]:#x} -> {inflated_margin} B ({inflated_margin / mib:.2f} MiB) left')
 print(f'   stock Image      : {packed["android_image_bytes"]} B, sha256 {packed["android_image_sha256"]}')
@@ -251,3 +258,6 @@ if summary_path:
     print(f'   summary copy     : {summary_path}')
 print('   hardware_tested  : false (host side only)')
 PY
+
+mv -f "$staged_out" "$out_abs"
+staged_out=''

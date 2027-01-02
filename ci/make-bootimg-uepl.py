@@ -64,6 +64,7 @@ FAT32_LABEL_OFF = 0x47
 FAT16_LABEL_OFF = 0x2B
 PARTITION_SIZE = 64 * 1024 * 1024  # boot_a
 TRANSPORT_END = 0x45001000         # MemoryMapLib TB375FC_PAYLOAD_END / stack
+TB375FC_UEPL_MAX_FAT = 0x10000000  # 256 MiB UEPL decode window at 0xC0000000
 
 
 def sha256(data):
@@ -93,6 +94,9 @@ def find_tool(name, llvm_bin):
 def validate_fat(fat):
     if not fat or len(fat) % 512:
         raise SystemExit(f'payload is {len(fat)} bytes: not a whole number of 512-byte sectors')
+    if len(fat) > TB375FC_UEPL_MAX_FAT:
+        raise SystemExit(f'payload is {len(fat)} bytes ({len(fat) / 1048576:.1f} MiB): '
+                         f'exceeds TB375FC_UEPL_MAX_FAT ({TB375FC_UEPL_MAX_FAT:#x} / 256 MiB)')
     if fat[510:512] != b'\x55\xaa':
         raise SystemExit('payload has no FAT boot sector signature (55 AA at 510)')
     if fat[82:87] != b'FAT32':

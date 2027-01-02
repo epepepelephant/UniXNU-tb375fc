@@ -101,7 +101,7 @@ int stage0_fb_init(const struct stage0_fdt_info *fdt, const struct stage0_meta *
   uint32_t stride = meta->fb_stride;
 
   g_fb_ready = 0;
-  if (base == 0 || width == 0 || height == 0) {
+  if (base == 0 || (base & 3u) != 0 || width == 0 || height == 0) {
     return -1;
   }
   if (width > FB_MAX_WIDTH || height > FB_MAX_HEIGHT) {

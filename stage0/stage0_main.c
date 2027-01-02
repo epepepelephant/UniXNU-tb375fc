@@ -76,6 +76,7 @@ static void plan_fill(const struct stage0_meta *meta, uint32_t target)
 static void delay_ms(uint32_t ms)
 {
   uint64_t start = stage0_time_ms();
+  uint64_t prev = start;
   uint32_t stalled = 0;
 
   for (;;) {
@@ -84,11 +85,12 @@ static void delay_ms(uint32_t ms)
     if (now - start >= ms) {
       break;
     }
-    if (now == start) {
+    if (now == prev) {
       if (++stalled > 100000u) {
         break;
       }
     } else {
+      prev = now;
       stalled = 0;
     }
     stage0_wdt_pet();
@@ -268,7 +270,9 @@ static uint32_t run_menu(const struct stage0_meta *meta)
   uint32_t last_seconds = UINT32_MAX;
   struct key_filter filter = { 0, 0, 0 };
   uint64_t start = stage0_time_ms();
+  uint64_t prev_elapsed = 0;
   uint32_t timeout = (meta->timeout_ms != 0) ? meta->timeout_ms : 5000u;
+  uint32_t stalled_iters = 0;
 
   for (;;) {
     uint64_t elapsed = stage0_time_ms() - start;
@@ -278,6 +282,14 @@ static uint32_t run_menu(const struct stage0_meta *meta)
 
     if (elapsed >= timeout) {
       return STAGE0_TARGET_ANDROID;
+    }
+    if (elapsed == prev_elapsed) {
+      if (++stalled_iters >= 8u) {
+        return STAGE0_TARGET_ANDROID;
+      }
+    } else {
+      prev_elapsed = elapsed;
+      stalled_iters = 0;
     }
     left = timeout - (uint32_t)elapsed;
     seconds = (left + 999u) / 1000u;

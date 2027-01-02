@@ -28,9 +28,8 @@ extern "C" bool tb375fc_mali_register_metaclasses(void) {
     const OSSymbol *accSym = OSSymbol::withCString("IOAccelerator");
     const OSMetaClass *accMeta = accSym ? OSMetaClass::getMetaClassWithName(accSym) : nullptr;
     if (accSym) accSym->release();
-    OSReturn krGpu = kOSReturnSuccess;
     if (!accMeta) {
-        krGpu = OSKextLoadKextWithIdentifier("com.apple.iokit.IOGraphicsFamily");
+        OSReturn krGpu = OSKextLoadKextWithIdentifier("com.apple.iokit.IOGraphicsFamily");
         IOLog("Tb375fcMali: OSKextLoadKextWithIdentifier(IOGraphicsFamily) = 0x%x\n", krGpu);
         OSReturn krIogpu = OSKextLoadKextWithIdentifier("com.apple.iokit.IOGPUFamily");
         IOLog("Tb375fcMali: OSKextLoadKextWithIdentifier(IOGPUFamily) = 0x%x\n", krIogpu);
@@ -46,13 +45,16 @@ extern "C" bool tb375fc_mali_register_metaclasses(void) {
         return false;
     }
     tb375fc_mali_driver_mod_init();
-    if (accMeta || krGpu == kOSReturnSuccess || krGpu == kOSKextReturnStartStopError) {
+    if (accMeta) {
         tb375fc_agx_accel_mod_init();
         gAgxMetaRegistered = true;
     }
     OSReturn postKr = OSMetaClass::postModLoad(handle);
     IOLog("Tb375fcMali: postModLoad status=0x%x agx_meta=%d\n", postKr, gAgxMetaRegistered ? 1 : 0);
     gMaliMetaRegistered = (postKr == kOSReturnSuccess);
+    if (!gMaliMetaRegistered) {
+        gAgxMetaRegistered = false;
+    }
     return gMaliMetaRegistered;
 }
 

@@ -4374,6 +4374,7 @@ static void maliDriverWorker(void *, wait_result_t) {
                   di0.csg_slot_count, di0.cs_slot_count, di0.mcu_alive, gMali.as0DynCount);
             IOLog("Tb375fcMali: mali=3 M0 acceptance: expect GLB_CFG_ALLOC_EN ACK + READY(...) mcu=1 above; "
                   "fault counters via MALI_SEL_DEBUG_LOG are unavailable at stage 3\n");
+            (void)thread_terminate(current_thread());
             return;
         }
         Tb375fcMali *svc = new Tb375fcMali;
