@@ -38,6 +38,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 import argparse
 import hashlib
 import json
+import os
 import struct
 import sys
 import zlib
@@ -152,8 +153,15 @@ def check_boot_image(data, path):
     kernel_end = kernel_start + align_up(kernel_size, PAGE_SIZE)
     if kernel_end > len(data):
         raise SystemExit(f'{path}: kernel field ends at {kernel_end:#x}, past image size {len(data):#x}')
-    kernel = data[kernel_start:kernel_start + kernel_size]
+    ramdisk_end = kernel_end + align_up(ramdisk_size, PAGE_SIZE)
+    if ramdisk_end > len(data):
+        raise SystemExit(f'{path}: ramdisk field ends at {ramdisk_end:#x}, past image size {len(data):#x}')
     signature_size = struct.unpack_from('<I', data, 1580)[0] if header_size >= 1584 else 0
+    if header_version == 4 and signature_size > 0:
+        sig_end = ramdisk_end + align_up(signature_size, PAGE_SIZE)
+        if sig_end > len(data):
+            raise SystemExit(f'{path}: v4 signature field ends at {sig_end:#x}, past image size {len(data):#x}')
+    kernel = data[kernel_start:kernel_start + kernel_size]
     info = {
         'header_version': header_version,
         'kernel_size': kernel_size,
@@ -172,6 +180,8 @@ def check_boot_image(data, path):
                 raise SystemExit(f'{path}: LZ4 legacy block {blocks} runs past the kernel field')
             offset += 4 + size
             blocks += 1
+        if blocks < 1:
+            raise SystemExit(f'{path}: LZ4 legacy stream contains no blocks')
         if offset != len(kernel):
             raise SystemExit(f'{path}: {len(kernel) - offset} trailing bytes after the LZ4 legacy stream')
         info['kernel_compression'] = 'lz4-legacy'
@@ -204,10 +214,13 @@ def check_boot_image(data, path):
 
 def build_footer(footer_template, original_size, vb_off, vb_size):
     footer = bytearray(footer_template)
+    if len(footer) != FOOTER_SIZE:
+        raise SystemExit(f'footer template is {len(footer)} bytes, expected {FOOTER_SIZE}')
     if footer[:4] != FOOTER_MAGIC:
         footer[:4] = FOOTER_MAGIC
     struct.pack_into('>II', footer, 4, FOOTER_VERSION_MAJOR, FOOTER_VERSION_MINOR)
     struct.pack_into('>QQQ', footer, 12, original_size, vb_off, vb_size)
+    footer[36:FOOTER_SIZE] = b'\x00' * (FOOTER_SIZE - 36)
     return bytes(footer)
 
 
@@ -274,8 +287,8 @@ def main():
     partition_size = args.partition_size
     if partition_size <= FOOTER_SIZE * 2:
         raise SystemExit(f'--partition-size {partition_size} is too small')
-    if args.alignment <= 0 or args.alignment & (args.alignment - 1):
-        raise SystemExit('--alignment must be a positive power of two')
+    if args.alignment < PAGE_SIZE or args.alignment & (args.alignment - 1):
+        raise SystemExit(f'--alignment must be a power of two >= {PAGE_SIZE}')
 
     boot = args.boot.read_bytes()
     boot_info = check_boot_image(boot, str(args.boot))
@@ -301,7 +314,13 @@ def main():
     layout = verify_output(out, boot, vbmeta, partition_size, boot_info)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_bytes(out)
+    tmp_out = args.out.with_name(f'{args.out.name}.tmp.{os.getpid()}')
+    try:
+        tmp_out.write_bytes(out)
+        os.replace(tmp_out, args.out)
+    except BaseException:
+        tmp_out.unlink(missing_ok=True)
+        raise
 
     report = {
         'out': str(args.out),
@@ -320,7 +339,13 @@ def main():
     }
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(report, indent=2) + '\n')
+        tmp_report = args.report.with_name(f'{args.report.name}.tmp.{os.getpid()}')
+        try:
+            tmp_report.write_text(json.dumps(report, indent=2) + '\n')
+            os.replace(tmp_report, args.report)
+        except BaseException:
+            tmp_report.unlink(missing_ok=True)
+            raise
 
     print(f'{args.out}: {partition_size} bytes ({partition_size / 1048576:.0f} MiB), sha256 {report["out_sha256"]}')
     print(f'  boot {len(boot)} bytes ({len(boot):#x}), sha256 {report["boot_sha256"]}')

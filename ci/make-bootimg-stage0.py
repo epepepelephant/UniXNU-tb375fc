@@ -261,7 +261,20 @@ def build(args):
 
     android_addr = base + off_android
     stage0_addr = base + off_stage0
-    if android_addr < base + max(a_image_size, len(android)):
+    android_image_size = max(a_image_size, len(android))
+    android_entry_off = 0
+    if (base & 7) != 0 or (android_addr & 7) != 0 or (android_entry_off & 7) != 0:
+        raise SystemExit('load_base, android_addr, and android_entry_off must be 8-byte aligned')
+    if (base + android_image_size >= (1 << 64) or
+            android_addr + len(android) >= (1 << 64) or
+            stage0_addr + STAGE0_SLOT >= (1 << 64)):
+        raise SystemExit('64-bit address overflow in Stage 0 layout')
+    if stage0_addr < base + android_image_size:
+        raise SystemExit(
+            f'Stage 0 slot ({stage0_addr:#x}) overlaps Android destination window '
+            f'({base:#x}..{base + android_image_size:#x})'
+        )
+    if android_addr < base + android_image_size:
         raise SystemExit('the Android Image overlaps its own destination window')
     if android_addr < stage0_addr + STAGE0_SLOT:
         raise SystemExit('the Android Image overlaps the Stage 0 slot')
@@ -272,8 +285,8 @@ def build(args):
         'shim_payload': base + SHIM_PAYLOAD_OFF,
         'android_addr': android_addr,
         'android_size': len(android),
-        'android_image_size': max(a_image_size, len(android)),
-        'android_entry_off': 0,
+        'android_image_size': android_image_size,
+        'android_entry_off': android_entry_off,
         'flags': args.flags,
         'fb_base': args.fb_base,
         'fb_width': args.fb_width,

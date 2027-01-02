@@ -46,6 +46,18 @@ SECTIONS
     *(.data .data.*)
   }
 
+  .data.rel.ro : {
+    *(.data.rel.ro .data.rel.ro.*)
+  }
+
+  .got : {
+    *(.got .got.*)
+  }
+
+  .rela.dyn : {
+    *(.rela.dyn .rela.*)
+  }
+
   . = ALIGN(16);
   __stage0_image_end = .;
 
@@ -65,3 +77,6 @@ SECTIONS
 
 ASSERT(__stage0_entry_end <= 0x400, "entry stub and metadata overlap")
 ASSERT(__stage0_slot_end <= 0x10000, "stage0 does not fit its 64 KiB slot")
+ASSERT(SIZEOF(.data.rel.ro) == 0, "stage0 must not contain .data.rel.ro")
+ASSERT(SIZEOF(.got) == 0, "stage0 must not contain .got")
+ASSERT(SIZEOF(.rela.dyn) == 0, "stage0 must not contain .rela.dyn")

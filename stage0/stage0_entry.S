@@ -149,21 +149,29 @@ _chain_android:
     The stock ARM64 header's image_size is larger than the inflated stream
     (0x2250000 vs 0x21A7A00 on 091).  LK leaves whatever was in memory behind
     the image; here that would be our own stream, so clear up to image_size.
+    Align x4 to 8 bytes first so word stores never fault with MMU off.
   */
   add   x12, x3, x6               /* end of the image_size window */
   mov   x10, #0
 7:
   cmp   x4, x12
-  b.hs  9f
-  sub   x11, x12, x4
-  cmp   x11, #16
-  b.lo  8f
-  stp   x10, x10, [x4], #16
-  b     7b
-8:
+  b.hs  10f
+  tst   x4, #7
+  b.eq  8f
   strb  w10, [x4], #1
   b     7b
+8:
+  sub   x11, x12, x4
+  cmp   x11, #8
+  b.lo  9f
+  str   x10, [x4], #8
+  b     8b
 9:
+  cmp   x4, x12
+  b.hs  10f
+  strb  w10, [x4], #1
+  b     9b
+10:
 
   /* Publish the copy, then the instruction stream. */
   dsb   sy
@@ -173,11 +181,11 @@ _chain_android:
   lsl   x9, x10, x9               /* line size in bytes */
   sub   x10, x9, #1
   bic   x11, x3, x10
-10:
-  dc    cvac, x11
+11:
+  dc    civac, x11
   add   x11, x11, x9
   cmp   x11, x12
-  b.lo  10b
+  b.lo  11b
   dsb   sy
   ic    iallu
   dsb   sy

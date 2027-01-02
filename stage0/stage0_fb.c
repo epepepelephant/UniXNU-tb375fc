@@ -110,6 +110,13 @@ int stage0_fb_init(const struct stage0_fdt_info *fdt, const struct stage0_meta *
   if (stride < width * 4u || (stride & 3u) != 0) {
     return -1;
   }
+  if (fdt != NULL && fdt->fb_size != 0 &&
+      (uint64_t)height * (uint64_t)stride > (uint64_t)fdt->fb_size) {
+    return -1;
+  }
+  if ((uint64_t)height * (uint64_t)stride > UINT64_MAX - base) {
+    return -1;
+  }
 
   g_fb_base = base;
   g_fb_width = width;
@@ -129,10 +136,10 @@ void stage0_fb_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t bgr
   if (x >= g_fb_width || y >= g_fb_height) {
     return;
   }
-  if (x + w > g_fb_width) {
+  if (w > g_fb_width - x) {
     w = g_fb_width - x;
   }
-  if (y + h > g_fb_height) {
+  if (h > g_fb_height - y) {
     h = g_fb_height - y;
   }
 
@@ -174,10 +181,13 @@ void stage0_fb_text(uint32_t x, uint32_t y, const char *text, uint32_t bgrx, uin
     return;
   }
   for (const char *p = text; *p != '\0'; p++) {
-    if (x + 5u * scale > g_fb_width) {
+    if (x >= g_fb_width || 5u * scale > g_fb_width - x) {
       break;
     }
     fb_glyph(x, y, (uint8_t)*p, bgrx, scale);
+    if (6u * scale > g_fb_width - x) {
+      break;
+    }
     x += 6u * scale;
   }
 }

@@ -29,7 +29,7 @@ READELF=${LLVM_READELF:-llvm-readelf}
 NM=${LLVM_NM:-llvm-nm}
 OBJDUMP=${LLVM_OBJDUMP:-llvm-objdump}
 
-CFLAGS="--target=aarch64-none-elf -ffreestanding -fno-builtin -fno-common -fpie -mgeneral-regs-only -mstrict-align -O2 -Wall -Wextra -I$here"
+CFLAGS="--target=aarch64-none-elf -ffreestanding -fno-builtin -fno-common -fpie -fvisibility=hidden -fdirect-access-external-data -mgeneral-regs-only -mstrict-align -O2 -Wall -Wextra -I$here"
 
 SOURCES="stage0_meta stage0_lib stage0_plat stage0_keys stage0_fdt stage0_fb stage0_main"
 
@@ -41,8 +41,9 @@ done
 $CLANG --target=aarch64-none-elf -c "$here/stage0_entry.S" -o "$out/stage0_entry.o"
 
 for obj in "$out"/*.o; do
-  if $READELF -r "$obj" | grep -q 'R_AARCH64_ABS'; then
-    echo "stage0: $obj carries an absolute relocation; the blob would not be position independent" >&2
+  if $READELF -r "$obj" | grep -Eq 'R_AARCH64_(ABS|.*GOT)'; then
+    echo "stage0: $obj carries an absolute or GOT relocation; the blob would not be position independent" >&2
+    $READELF -r "$obj" | grep -E 'R_AARCH64_(ABS|.*GOT)' >&2 || true
     exit 1
   fi
 done

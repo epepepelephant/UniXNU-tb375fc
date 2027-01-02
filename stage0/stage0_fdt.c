@@ -58,6 +58,10 @@ static int fdt_looks_valid(uint64_t address)
 {
   const struct fdt_header *h = (const struct fdt_header *)(uintptr_t)address;
   uint32_t totalsize;
+  uint32_t off_struct;
+  uint32_t size_struct;
+  uint32_t off_strings;
+  uint32_t size_strings;
 
   if (be32(&h->magic) != FDT_MAGIC) {
     return 0;
@@ -69,7 +73,14 @@ static int fdt_looks_valid(uint64_t address)
   if (be32(&h->version) < 16u) {
     return 0;
   }
-  if (be32(&h->off_dt_struct) >= totalsize || be32(&h->off_dt_strings) >= totalsize) {
+  off_struct = be32(&h->off_dt_struct);
+  size_struct = be32(&h->size_dt_struct);
+  off_strings = be32(&h->off_dt_strings);
+  size_strings = be32(&h->size_dt_strings);
+  if (off_struct >= totalsize || size_struct > totalsize - off_struct) {
+    return 0;
+  }
+  if (off_strings >= totalsize || size_strings > totalsize - off_strings) {
     return 0;
   }
   return 1;
@@ -156,8 +167,21 @@ static int fdt_path_offset(const void *fdt, const char *path)
         depth--;
       }
     } else if (token == FDT_PROP) {
-      uint32_t len = be32(p);
-      p += 4 + 4 + ((len + 3u) & ~3u);
+      uint32_t len;
+      uint32_t padded;
+
+      if ((size_t)(end - p) < 8u) {
+        return -1;
+      }
+      len = be32(p);
+      if (len > (uint32_t)(end - (p + 8))) {
+        return -1;
+      }
+      padded = (len + 3u) & ~3u;
+      if (padded < len || (size_t)(end - (p + 8)) < padded) {
+        return -1;
+      }
+      p += 8u + padded;
     } else if (token == FDT_NOP) {
       /* nothing */
     } else if (token == FDT_END) {
@@ -179,6 +203,7 @@ static const void *fdt_get_prop(const void *fdt, int node_off, const char *name,
   const struct fdt_header *h = (const struct fdt_header *)fdt;
   const uint8_t *base = (const uint8_t *)fdt;
   const char *strings = (const char *)base + be32(&h->off_dt_strings);
+  uint32_t size_strings = be32(&h->size_dt_strings);
   const uint8_t *p = base + node_off;
   const uint8_t *end = base + be32(&h->off_dt_struct) + be32(&h->size_dt_struct);
   int depth = 0;
@@ -200,18 +225,34 @@ static const void *fdt_get_prop(const void *fdt, int node_off, const char *name,
         return NULL;
       }
     } else if (token == FDT_PROP) {
-      uint32_t len = be32(p);
-      uint32_t nameoff = be32(p + 4);
-      const uint8_t *value = p + 8;
+      uint32_t len;
+      uint32_t nameoff;
+      uint32_t padded;
+      const uint8_t *value;
 
-      if (depth == 1 && stage0_strncmp(strings + nameoff, name,
-                                       stage0_strlen(name) + 1) == 0) {
+      if ((size_t)(end - p) < 8u) {
+        return NULL;
+      }
+      len = be32(p);
+      nameoff = be32(p + 4);
+      value = p + 8;
+      if (len > (uint32_t)(end - value)) {
+        return NULL;
+      }
+      padded = (len + 3u) & ~3u;
+      if (padded < len || (size_t)(end - value) < padded) {
+        return NULL;
+      }
+
+      if (depth == 1 && nameoff < size_strings &&
+          stage0_strncmp(strings + nameoff, name,
+                         stage0_strlen(name) + 1) == 0) {
         if (out_len != NULL) {
           *out_len = len;
         }
         return value;
       }
-      p += 8 + ((len + 3u) & ~3u);
+      p = value + padded;
     } else if (token == FDT_NOP) {
       /* nothing */
     } else {
@@ -234,20 +275,20 @@ static int fdt_u32(const void *fdt, int node_off, const char *name, uint32_t *ou
 }
 
 /* The framebuffer properties LK writes into /chosen; names differ by LK build. */
-static const char *const fb_base_low_names[] = {
-  "atag,videolfb-fb_base_l", "atag,videolfb-fb_base", "fb_base_l", NULL
+static const char fb_base_low_names[][32] = {
+  "atag,videolfb-fb_base_l", "atag,videolfb-fb_base", "fb_base_l", ""
 };
-static const char *const fb_base_high_names[] = {
-  "atag,videolfb-fb_base_h", "fb_base_h", NULL
+static const char fb_base_high_names[][32] = {
+  "atag,videolfb-fb_base_h", "fb_base_h", ""
 };
-static const char *const fb_size_names[] = {
-  "atag,videolfb-vramSize", "atag,videolfb-vramsize", "vramSize", NULL
+static const char fb_size_names[][32] = {
+  "atag,videolfb-vramSize", "atag,videolfb-vramsize", "vramSize", ""
 };
 
 static uint32_t fdt_first_u32(const void *fdt, int node_off,
-                              const char *const *names, int *found)
+                              const char (*names)[32], int *found)
 {
-  for (int i = 0; names[i] != NULL; i++) {
+  for (int i = 0; names[i][0] != '\0'; i++) {
     uint32_t value = 0;
 
     if (fdt_u32(fdt, node_off, names[i], &value) == 0) {
@@ -258,19 +299,32 @@ static uint32_t fdt_first_u32(const void *fdt, int node_off,
   return 0;
 }
 
+static int is_bootarg_space(char c)
+{
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\0';
+}
+
 static int bootargs_say_non_normal(const char *args, uint32_t len)
 {
-  static const char *const words[] = {
-    "recovery", "charger", "factory", "ftm", "meta", NULL
+  static const char words[][16] = {
+    "recovery", "charger", "factory", "ftm", ""
   };
 
-  for (int i = 0; words[i] != NULL; i++) {
+  for (int i = 0; words[i][0] != '\0'; i++) {
     size_t wlen = stage0_strlen(words[i]);
 
     for (uint32_t off = 0; off + wlen <= len; off++) {
       if (stage0_strncmp(args + off, words[i], wlen) == 0) {
         return 1;
       }
+    }
+  }
+
+  for (uint32_t off = 0; off + 4u <= len; off++) {
+    if ((off == 0 || is_bootarg_space(args[off - 1])) &&
+        stage0_strncmp(args + off, "meta", 4u) == 0 &&
+        (off + 4u == len || is_bootarg_space(args[off + 4u]))) {
+      return 1;
     }
   }
   return 0;

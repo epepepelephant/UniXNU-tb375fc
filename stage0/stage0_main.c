@@ -41,7 +41,7 @@ struct stage0_plan g_stage0_plan;
 #define MENU_POLL_MS      25u
 #define MENU_MAX_ITEMS    3
 
-static const char *const g_menu_labels[MENU_MAX_ITEMS] = {
+static const char g_menu_labels[MENU_MAX_ITEMS][32] = {
   "ANDROID  (STOCK KERNEL)",
   "MACOS  (UEFI)",
   "FASTBOOT  (LK)",
@@ -65,7 +65,7 @@ static void plan_fill(const struct stage0_meta *meta, uint32_t target)
   g_stage0_plan.reserved = 0;
   g_stage0_plan.src = meta->android_addr;
   g_stage0_plan.size = meta->android_size;
-  g_stage0_plan.image_size = (meta->android_image_size != 0)
+  g_stage0_plan.image_size = (meta->android_image_size > meta->android_size)
                                ? meta->android_image_size
                                : meta->android_size;
   g_stage0_plan.entry = meta->load_base + meta->android_entry_off;
@@ -76,8 +76,21 @@ static void plan_fill(const struct stage0_meta *meta, uint32_t target)
 static void delay_ms(uint32_t ms)
 {
   uint64_t start = stage0_time_ms();
+  uint32_t stalled = 0;
 
-  while (stage0_time_ms() - start < ms) {
+  for (;;) {
+    uint64_t now = stage0_time_ms();
+
+    if (now - start >= ms) {
+      break;
+    }
+    if (now == start) {
+      if (++stalled > 100000u) {
+        break;
+      }
+    } else {
+      stalled = 0;
+    }
     stage0_wdt_pet();
     stage0_spin(1000);
   }
@@ -85,15 +98,26 @@ static void delay_ms(uint32_t ms)
 
 static void halt_forever(void)
 {
+  /*
+    Never pet the watchdog on a fatal metadata error: ask LK for fastboot
+    first, and if PSCI returns, mask interrupts and wait for TOPRGU (~30 s)
+    to reset the SoC.
+  */
+  stage0_reboot_fastboot();
+  __asm__ volatile("msr daifset, #0xf" : : : "memory");
   for (;;) {
-    stage0_wdt_pet();
-    stage0_spin(100000);
+    __asm__ volatile("wfi" : : : "memory");
   }
 }
 
 static int meta_valid(const struct stage0_meta *meta)
 {
-  uint64_t self = (uint64_t)(uintptr_t)&__stage0_meta;
+  uint64_t meta_addr = (uint64_t)(uintptr_t)&__stage0_meta;
+  uint64_t stage0_base;
+  uint64_t stage0_end;
+  uint64_t image_size;
+  uint64_t dst_end;
+  uint64_t src_end;
   uint32_t crc;
 
   if (stage0_memcmp(meta->magic, STAGE0_META_MAGIC, 8) != 0) {
@@ -112,17 +136,47 @@ static int meta_valid(const struct stage0_meta *meta)
   if (meta->shim_entry == 0 || meta->shim_payload == 0) {
     return 0;
   }
+  if ((meta->load_base & 7u) != 0 || (meta->android_addr & 7u) != 0 ||
+      (meta->android_entry_off & 7u) != 0) {
+    return 0;
+  }
+  if (meta_addr < STAGE0_META_OFFSET) {
+    return 0;
+  }
+  stage0_base = meta_addr - STAGE0_META_OFFSET;
+  if (STAGE0_SLOT_SIZE > UINT64_MAX - stage0_base) {
+    return 0;
+  }
+  stage0_end = stage0_base + STAGE0_SLOT_SIZE;
+
+  image_size = (meta->android_image_size > meta->android_size)
+                 ? meta->android_image_size
+                 : meta->android_size;
+  if (meta->android_entry_off >= meta->android_size) {
+    return 0;
+  }
+  if (image_size > UINT64_MAX - meta->load_base) {
+    return 0;
+  }
+  dst_end = meta->load_base + image_size;
+  if (meta->android_size > UINT64_MAX - meta->android_addr) {
+    return 0;
+  }
+  src_end = meta->android_addr + meta->android_size;
+
   /*
     The Android copy must not touch its own source, and it must not touch this
     blob (the copy loop runs from here).  The packer enforces both; checking
-    again costs nothing and turns a packing bug into a halt instead of a
+    again costs nothing and turns a packing bug into a reset instead of a
     corrupted boot.
   */
-  if (meta->android_addr < meta->load_base + g_stage0_plan.image_size) {
+  if (stage0_base < dst_end) {
     return 0;
   }
-  if (meta->android_addr < self + STAGE0_SLOT_SIZE &&
-      meta->android_addr + meta->android_size > self) {
+  if (meta->android_addr < dst_end) {
+    return 0;
+  }
+  if (meta->android_addr < stage0_end && src_end > stage0_base) {
     return 0;
   }
   return 1;
@@ -210,6 +264,8 @@ static uint32_t run_menu(const struct stage0_meta *meta)
 {
   int count = (meta->flags & STAGE0_FLAG_NO_FASTBOOT) ? 2 : MENU_MAX_ITEMS;
   int selected = 0;
+  int last_selected = -1;
+  uint32_t last_seconds = UINT32_MAX;
   struct key_filter filter = { 0, 0, 0 };
   uint64_t start = stage0_time_ms();
   uint32_t timeout = (meta->timeout_ms != 0) ? meta->timeout_ms : 5000u;
@@ -217,13 +273,19 @@ static uint32_t run_menu(const struct stage0_meta *meta)
   for (;;) {
     uint64_t elapsed = stage0_time_ms() - start;
     uint32_t left;
+    uint32_t seconds;
     uint32_t pressed;
 
     if (elapsed >= timeout) {
       return STAGE0_TARGET_ANDROID;
     }
     left = timeout - (uint32_t)elapsed;
-    draw_menu(count, selected, left);
+    seconds = (left + 999u) / 1000u;
+    if (selected != last_selected || seconds != last_seconds) {
+      draw_menu(count, selected, left);
+      last_selected = selected;
+      last_seconds = seconds;
+    }
     stage0_wdt_pet();
 
     pressed = key_filter_step(&filter, stage0_keys_raw());
@@ -249,6 +311,7 @@ int stage0_main(void)
 {
   const struct stage0_meta *meta = &__stage0_meta;
   struct stage0_fdt_info fdt;
+  uint32_t target;
 
   /* Every early return below is "chain Android". */
   plan_fill(meta, STAGE0_TARGET_ANDROID);
@@ -272,5 +335,7 @@ int stage0_main(void)
     return STAGE0_TARGET_ANDROID;
   }
 
-  return (int)run_menu(meta);
+  target = run_menu(meta);
+  g_stage0_plan.target = target;
+  return (int)target;
 }
