@@ -32,12 +32,15 @@ $ErrorActionPreference = 'Stop'
 
 # Known 64 MiB boot_a image -> Data seed UUID pairing matrix (must never mix across generations)
 $SeedMatrix = @(
-    @{ File = 'unixnu-boot_a-gpuaddonsfw-2d185e7e-mali3.img'; Generation = 'R6-mali3'; Seed = '08449ACC'; Sha256Prefix = '48bb1542'; Size = 67108864 }
-    @{ File = 'unixnu-boot_a-gpuaddonsfw-2d185e7e-mali4.img'; Generation = 'R6-mali4'; Seed = '08449ACC'; Sha256Prefix = 'd24b5a4f'; Size = 67108864 }
-    @{ File = 'unixnu-boot_a-gpuaddon-9a6966a.img';           Generation = 'R5';       Seed = '5A18D14E'; Sha256Prefix = 'd0263918'; Size = 67108864 }
-    @{ File = 'unixnu-boot_a-macos27-eea7872.img';            Generation = 'eea7872';  Seed = '26F8DD16'; Sha256Prefix = 'abda673f'; Size = 67108864 }
-    @{ File = 'unixnu-boot_a-macos27-4ca4836.img';            Generation = '4ca4836';  Seed = '280F7198'; Sha256Prefix = '36737a93'; Size = 67108864 }
-    @{ File = 'unixnu-boot_a-macos27-091.img';                Generation = 'b3bc00f';  Seed = 'E808F424'; Sha256Prefix = '10a2961b'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-gpuaddonsfw-2d185e7e-mali3.img';           Generation = 'R6-mali3';        Seed = '08449ACC'; Sha256Prefix = '48bb1542'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-gpuaddonsfw-2d185e7e-mali4.img';           Generation = 'R6-mali4';        Seed = '08449ACC'; Sha256Prefix = 'd24b5a4f'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-stage0-gpuaddonsfw-2d185e7e-mali3-f0.img'; Generation = 'R6-mali3-stage0'; Seed = '08449ACC'; Sha256Prefix = 'febc2172'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-stage0-gpuaddonsfw-2d185e7e-mali4-f0.img'; Generation = 'R6-mali4-stage0'; Seed = '08449ACC'; Sha256Prefix = '8c378c84'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-gpuaddon-9a6966a.img';                     Generation = 'R5';              Seed = '5A18D14E'; Sha256Prefix = 'd0263918'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-macos27-eea7872.img';                      Generation = 'eea7872';         Seed = '26F8DD16'; Sha256Prefix = 'abda673f'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-stage0-eea7872-f0.img';                    Generation = 'eea7872-stage0';  Seed = '26F8DD16'; Sha256Prefix = '711ea130'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-macos27-4ca4836.img';                      Generation = '4ca4836';         Seed = '280F7198'; Sha256Prefix = '36737a93'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-macos27-091.img';                          Generation = 'b3bc00f';         Seed = 'E808F424'; Sha256Prefix = '10a2961b'; Size = 67108864 }
 )
 
 $RootImages = @(

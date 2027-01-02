@@ -8,6 +8,7 @@
 //   restore-internal                      Two-stage recovery from external-only mode (avoids WindowServer 1001)
 
 import Foundation
+import Darwin
 import CoreGraphics
 
 // MARK: - Dynamic SkyLight / CGS Private Symbol Binding

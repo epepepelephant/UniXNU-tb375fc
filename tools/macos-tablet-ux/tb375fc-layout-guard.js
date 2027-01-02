@@ -39,8 +39,8 @@ ObjC.import('stdlib');
     ['CGDisplayIsActive', ['bool', ['uint32']]],
     ['CGDisplayModelNumber', ['uint32', ['uint32']]],
     ['CGDisplayPixelsWide', ['uint64', ['uint32']]],
-    ['CGSConfigureDisplayEnabled', ['int', ['void*', 'uint32', 'bool']]],
-    ['CGSConfigureDisplayMode', ['int', ['void*', 'uint32', 'int']]],
+    ['CGSConfigureDisplayEnabled', ['int', ['void *', 'unsigned int', 'bool']]],
+    ['CGSConfigureDisplayMode', ['int', ['void *', 'unsigned int', 'int']]],
   ];
   bindings.forEach(function (entry) {
     try {
