@@ -171,18 +171,18 @@ static HidHandleReportFn resolve_handle_report(void)
 {
     const unsigned slot = TB710FU_HID_SLOT_HANDLE_REPORT;
     const uint16_t div = tb710fu_hid_slot_diversity[slot];
-    void *raw = ptrauth_auth_and_resign(
+    void *resigned = ptrauth_auth_and_resign(
         (void *)(uintptr_t)gAdoptedHidVtable[slot],
         ptrauth_key_function_pointer,
         ptrauth_blend_discriminator((void *)&gAdoptedHidVtable[slot], div),
         ptrauth_key_function_pointer, 0);
+    void *raw = ptrauth_strip(resigned, ptrauth_key_function_pointer);
     if (!raw || !is_kernel_pointer(raw)) {
         IOLog("Tb375fcKeysHid: handleReport slot %u does not strip to kernel text (%p)\n",
               slot, raw);
         return nullptr;
     }
-    return reinterpret_cast<HidHandleReportFn>(
-        ptrauth_sign_unauthenticated(raw, ptrauth_key_function_pointer, 0));
+    return reinterpret_cast<HidHandleReportFn>(resigned);
 }
 
 static IOService *keys_hid_allocate(void)

@@ -690,6 +690,7 @@ Tb375fcRamDiskEntry (
   PetToprguWatchdog ();
   mWdtPetTicks = 0;
   mWdtPetEvent = NULL;
+  Beacon       = NULL;
   Status = gBS->CreateEvent (
                   EVT_TIMER | EVT_NOTIFY_SIGNAL,
                   TPL_NOTIFY,
@@ -707,6 +708,8 @@ Tb375fcRamDiskEntry (
       gBS->CloseEvent (mWdtPetEvent);
       mWdtPetEvent = NULL;
     }
+  } else {
+    mWdtPetEvent = NULL;
   }
 
   DEBUG ((DEBUG_ERROR, "TB375FC: TOPRGU pet timer -> %r\n", Status));
@@ -723,6 +726,10 @@ Tb375fcRamDiskEntry (
                   &mExitBootServicesGuid,
                   &Beacon
                   );
+  if (EFI_ERROR (Status)) {
+    Beacon = NULL;
+  }
+
   DEBUG ((DEBUG_ERROR, "TB375FC: exit-boot beacon -> %r\n", Status));
 
   //
@@ -734,7 +741,12 @@ Tb375fcRamDiskEntry (
     if (!EFI_ERROR (Status)) {
       if (IsPayloadFat ((UINTN)TB375FC_RAMDISK_BASE, TB375FC_UEPL_MAX_FAT, &Size)) {
         DEBUG ((DEBUG_ERROR, "TB375FC: UEPL-LZMA payload FAT volume at 0x%lx (%lu bytes)\n", TB375FC_RAMDISK_BASE, Size));
-        return Publish (TB375FC_RAMDISK_BASE, Size);
+        Status = Publish (TB375FC_RAMDISK_BASE, Size);
+        if (!EFI_ERROR (Status)) {
+          return Status;
+        }
+
+        goto Fail;
       }
 
       DEBUG ((DEBUG_ERROR, "TB375FC: decoded UEPL payload at 0x%lx has no TB375FC FAT volume\n", TB375FC_RAMDISK_BASE));
@@ -748,19 +760,43 @@ Tb375fcRamDiskEntry (
     // through to publish a partially decoded or CRC-failed volume.
     //
     ZeroMem ((VOID *)(UINTN)TB375FC_RAMDISK_BASE, TB375FC_BLOCK_SIZE);
-    return Status;
+    goto Fail;
   }
 
   if (IsPayloadFat ((UINTN)TB375FC_PLANB_BASE, TB375FC_UEPL_CONTAINER_MAX, &Size)) {
     DEBUG ((DEBUG_ERROR, "TB375FC: Plan B payload FAT volume at 0x%lx (%lu bytes)\n", TB375FC_PLANB_BASE, Size));
-    return Publish (TB375FC_PLANB_BASE, Size);
+    Status = Publish (TB375FC_PLANB_BASE, Size);
+    if (!EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    goto Fail;
   }
 
   if (IsPayloadFat ((UINTN)TB375FC_RAMDISK_BASE, TB375FC_UEPL_MAX_FAT, &Size)) {
     DEBUG ((DEBUG_ERROR, "TB375FC: UEPL payload FAT volume at 0x%lx (%lu bytes)\n", TB375FC_RAMDISK_BASE, Size));
-    return Publish (TB375FC_RAMDISK_BASE, Size);
+    Status = Publish (TB375FC_RAMDISK_BASE, Size);
+    if (!EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    goto Fail;
   }
 
   DEBUG ((DEBUG_ERROR, "TB375FC: no payload FAT volume at 0x%lx or 0x%lx\n", TB375FC_PLANB_BASE, TB375FC_RAMDISK_BASE));
-  return EFI_NOT_FOUND;
+  Status = EFI_NOT_FOUND;
+
+Fail:
+  if (mWdtPetEvent != NULL) {
+    gBS->SetTimer (mWdtPetEvent, TimerCancel, 0);
+    gBS->CloseEvent (mWdtPetEvent);
+    mWdtPetEvent = NULL;
+  }
+
+  if (Beacon != NULL) {
+    gBS->CloseEvent (Beacon);
+    Beacon = NULL;
+  }
+
+  return Status;
 }

@@ -333,11 +333,14 @@ int ippcSwitchToHost(vm_offset_t ippc)
     rmw32(ippc, kIppcPwCtrl1, kBitHostPdn, 0U);
 
     for (uint32_t port = 0; port < u3ports && port < 4U; ++port) {
-        rmw32(ippc, kIppcU3Ctrl0 + port * 4U, kU3PortPdn | kU3PortDis, kU3PortHostSel);
+        rmw32(ippc, kIppcU3Ctrl0 + port * 4U,
+              kU3PortPdn | kU3PortDis | kU3PortHostSel,
+              kU3PortHostSel);
     }
     for (uint32_t port = 0; port < u2ports && port < 4U; ++port) {
         rmw32(ippc, kIppcU2Ctrl0 + port * 4U,
-              kU2PortPdn | kU2PortDis | kU2PortIddig,
+              kU2PortPdn | kU2PortDis | kU2PortIddig |
+              kU2PortVbusValid | kU2PortHost | kU2PortForceIddig,
               kU2PortVbusValid | kU2PortHost | kU2PortForceIddig);
     }
 
