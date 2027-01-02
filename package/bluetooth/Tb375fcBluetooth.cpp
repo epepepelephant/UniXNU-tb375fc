@@ -1118,6 +1118,7 @@ static void bt_worker(void *, wait_result_t) {
     int trc = qbt_transport_init(&kOps);
     if (trc != 0) {
         kprintf("[tb375fc-bt] ERROR: qbt_transport_init failed rc=%d\n", trc);
+        (void)thread_terminate(current_thread());
         return;
     }
 

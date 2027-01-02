@@ -210,25 +210,23 @@ LibKeyUpdateVolumeDown (
         return;
       }
     }
-  } else {
+  } else if (mVolumeDownHeld) {
+    //
+    // Report on release; the menu sees one move per tap instead of a repeat
+    // storm while the key is held down.
+    //
+    if (!mVolumeDownShutdown && (mVolumeDownTime > 0)) {
+      if (mVolumeDownTime < MS2NS (700)) {
+        KeypadReturnApi->PushEfikeyBufTail (KeypadReturnApi, &mVolumeDownKeyData);
+      } else {
+        EFI_KEY_DATA EnterData = { .Key = { .UnicodeChar = CHAR_CARRIAGE_RETURN } };
+        KeypadReturnApi->PushEfikeyBufTail (KeypadReturnApi, &EnterData);
+      }
+    }
+
     mVolumeDownHeld     = FALSE;
     mVolumeDownShutdown = FALSE;
     mVolumeDownTime     = 0;
-  }
-
-  //
-  // Report on release; the menu sees one move per tap instead of a repeat
-  // storm while the key is held down.
-  //
-  if (!IsPressed && !mVolumeDownShutdown && (mVolumeDownTime > 0)) {
-    if (mVolumeDownTime < MS2NS (700)) {
-      KeypadReturnApi->PushEfikeyBufTail (KeypadReturnApi, &mVolumeDownKeyData);
-    } else {
-      EFI_KEY_DATA EnterData = { .Key = { .UnicodeChar = CHAR_CARRIAGE_RETURN } };
-      KeypadReturnApi->PushEfikeyBufTail (KeypadReturnApi, &EnterData);
-    }
-
-    mVolumeDownTime = 0;
   }
 }
 

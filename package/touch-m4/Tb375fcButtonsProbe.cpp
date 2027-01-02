@@ -285,6 +285,7 @@ static void buttonsWorkerThread(void *, wait_result_t) {
 
     if (!registerButtonsClass() || !publishHidDevice(false)) {
         IOLog("Tb375fcButtons: HID publish failed, aborting worker\n");
+        (void)thread_terminate(current_thread());
         return;
     }
     const bool rotation_published = gRotationEnabled && publishHidDevice(true);

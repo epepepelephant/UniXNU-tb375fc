@@ -4,9 +4,12 @@
 Members: Tb375fcStubs.c (weak hooks of the sheng 27 patches), Tb375fcDiag.c (mrdump recorder) and
 Tb375fcDiagGlue.c (boot_progress hook points -> recorder, patches/xnu-12377/tb375fc-diag-hooks.patch).
 """
+import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/tb375fc-stubs'
@@ -39,4 +42,18 @@ for name in SOURCES:
 archive = OUT / 'libTb375fcStubs.a'
 archive.unlink(missing_ok=True)
 subprocess.run(['xcrun', 'ar', 'rcs', str(archive), *objects], check=True, timeout=30)
-print('PASS: libTb375fcStubs.a', ' '.join(SOURCES))
+
+digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+records = ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
+link_target = records / 'mach.development.bcm2837.unstripped.noctf'
+stamp = records / '.tb375fc-stubs-link-input.json'
+stamp_text = json.dumps({'archive_sha256': digest}, indent=2) + '\n'
+prev = stamp.read_text() if stamp.is_file() else ''
+if prev != stamp_text:
+    link_target.unlink(missing_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=records, prefix=stamp.name + '.', delete=False) as tf:
+        tmp = Path(tf.name)
+        tf.write(stamp_text)
+    os.replace(tmp, stamp)
+    print(f'TB375FC stubs archive changed: invalidated {link_target}')
+print(f'PASS: libTb375fcStubs.a ({digest[:12]})', ' '.join(SOURCES))

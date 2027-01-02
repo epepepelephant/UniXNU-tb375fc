@@ -99,9 +99,9 @@ def main():
                         help='encrypt every file/chunk separately instead of one bundle')
     parser.add_argument('--meta', action='append', default=[], metavar='KEY=VALUE',
                         help='extra manifest metadata (repeatable)')
-    parser.add_argument('--framework-revision', type=Path,
-                        default=Path(__file__).resolve().parent / 'framework-revision',
-                        help='file holding the pinned UniXNU commit')
+    parser.add_argument('--framework-revision',
+                        help='UniXNU commit SHA or path to file holding it '
+                             '(default: ci/framework-revision)')
     args = parser.parse_args()
 
     certificate = args.recipient.resolve()
@@ -162,9 +162,16 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
 
     manifest = dict(identity)
-    framework_file = args.framework_revision.resolve()
-    if framework_file.is_file():
-        manifest['framework_revision'] = framework_file.read_text().strip()
+    if args.framework_revision:
+        fw_path = Path(args.framework_revision)
+        if fw_path.is_file():
+            manifest['framework_revision'] = fw_path.read_text().strip()
+        else:
+            manifest['framework_revision'] = args.framework_revision.strip()
+    else:
+        framework_file = (Path(__file__).resolve().parent / 'framework-revision').resolve()
+        if framework_file.is_file():
+            manifest['framework_revision'] = framework_file.read_text().strip()
     manifest['meta'] = parse_meta(args.meta)
     manifest['mode'] = 'per-file' if args.cms_per_file else 'bundle'
     manifest['encryption'] = ENCRYPTION

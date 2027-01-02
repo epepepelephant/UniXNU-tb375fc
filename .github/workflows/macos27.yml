@@ -80,7 +80,7 @@ defaults:
 jobs:
   # Open-source UEFI firmware volume + compiled board DTB for the macOS payload
   # job.  Neither file carries Apple or Lenovo proprietary data, so this one
-  # artifact is uploaded in plaintext (1 day) for the dependent job.
+  # artifact is uploaded in plaintext (7 days) for the dependent job.
   firmware-fd:
     if: inputs.job == 'kernel-seed-payload' || inputs.job == 'all'
     runs-on: ubuntu-24.04
@@ -197,7 +197,7 @@ jobs:
         with:
           name: tb375fc-uefi-fd-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fd-out/
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
       - name: Cleanup firmware build trees
@@ -380,12 +380,14 @@ jobs:
           DATA_GIB: ${{ inputs.data_gib }}
           OS_INPUT: ${{ inputs.os }}
         run: |
-          # Exact key: framework revision, device commit, OS profile, Xcode version,
-          # data_gib and salt.  No prefix restore across device commits: an old
-          # XNU object cache must not be reused for a changed patch series.
+          # Exact key: actual UniXNU HEAD, host arch, device commit, OS profile,
+          # Xcode version, data_gib and salt.  No prefix restore across device
+          # commits: an old XNU object cache must not be reused for a changed
+          # patch series.
           python3 - "$GITHUB_OUTPUT" <<'PY'
-          import hashlib, json, os, subprocess, sys
-          exact = dict(framework=os.environ['FRAMEWORK_REVISION'], os=os.environ['OS_INPUT'],
+          import hashlib, json, os, platform, subprocess, sys
+          framework = subprocess.check_output(['git', '-C', 'UniXNU', 'rev-parse', 'HEAD'], text=True).strip()
+          exact = dict(framework=framework, arch=platform.machine(), os=os.environ['OS_INPUT'],
                        xcode=subprocess.check_output(['xcodebuild', '-version'], text=True),
                        device=os.environ['GITHUB_SHA'], defconfig=os.environ['DEFCONFIG'],
                        data_gib=os.environ.get('DATA_GIB', ''), salt=os.environ.get('SALT', ''))
@@ -404,10 +406,15 @@ jobs:
 
       - name: Decrypt the cache
         if: steps.cache.outputs.cache-matched-key != ''
+        continue-on-error: true
         working-directory: UniXNU
         env:
           KERNEL_CACHE_KEY: ${{ secrets.KERNEL_CACHE_KEY }}
-        run: bash ../device/ci/cache-crypt.sh unpack "$RUNNER_TEMP/kcache" .
+        run: |
+          if ! bash ../device/ci/cache-crypt.sh unpack "$RUNNER_TEMP/kcache" .; then
+            echo "::warning::cache unpack failed; falling back to cold build"
+            rm -rf "$RUNNER_TEMP/kcache"
+          fi
 
       - name: Build kernel, Data seed and payload
         id: build
@@ -489,7 +496,9 @@ jobs:
             extra+=(--file "boot/boot_a.img=$WORK_DIR/boot/boot_a.img" --file "boot/boot_a.json=$WORK_DIR/boot/boot_a.json")
             boot_a_meta=true
           fi
+          ACTUAL_FRAMEWORK_REV="$(git -C UniXNU rev-parse HEAD)"
           python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
+            --framework-revision "$ACTUAL_FRAMEWORK_REV" \
             --out "$RUNNER_TEMP/sealed" \
             --file "kernel/kernel.macho=$WORK_DIR/kernel/kernel.macho" \
             --file "kernel/kernel.json=$WORK_DIR/kernel/kernel.json" \
@@ -498,22 +507,18 @@ jobs:
             --file "runtime/data.dbr=$WORK_DIR/runtime/data.dbr" \
             --file "runtime/inputs.json=$WORK_DIR/runtime/inputs.json" \
             "${extra[@]}" \
-            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION" \
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$ACTUAL_FRAMEWORK_REV" \
             --meta "payload_transport=uepl-lzma-256m" --meta "boot_a_finalized=${boot_a_meta}"
 
       - name: Upload sealed outputs
         if: steps.seal.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tb375fc-macos27-kernel-payload-${{ github.run_id }}-${{ github.run_attempt }}
+          name: tb375fc-macos27-kernel-payload-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runner }}
           path: ${{ runner.temp }}/sealed/*
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
-          # Matrix legs share one canonical artifact name; the build is
-          # deterministic, so the last successful leg may replace an identical
-          # earlier upload instead of failing on the name.
-          overwrite: true
 
       - name: Pack the encrypted cache (success only)
         id: cache-pack
@@ -601,8 +606,7 @@ jobs:
             echo "## TB375FC macOS 27.3 kernel-seed-payload: ${RESULT:-not-started} (boot.img: ${BOOTIMG:-skipped}, finalize: ${FINALIZE:-skipped})"
             echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
             echo "UniXNU: $FRAMEWORK_REVISION; Xcode 26.6; runner: ${{ matrix.runner }}."
-            echo "Matrix legs share one canonical artifact name; check the sealed artifact list when another leg was not acquired."
-            echo "Encrypted artifact: tb375fc-macos27-kernel-payload-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
+            echo "Encrypted artifact: tb375fc-macos27-kernel-payload-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${{ matrix.runner }} (seal: ${SEAL:-skipped}, 7 days)."
             echo "boot.img carries BootShim + 8 MiB FD + a UEPL-LZMA payload container (decoded at 0xC0000000, 256 MiB FAT)."
             echo "boot_a.img (64 MiB with stock vbmeta + AVBf footer) is included only when secret TB375FC_STOCK_VBMETA_B64 is set; otherwise finalize it locally with ci/finalize-boot-a.py before flashing boot_a."
             echo "No IPSW, SDK, Lenovo firmware or plaintext kernel is published; the build cache is stored only encrypted."
@@ -762,26 +766,24 @@ jobs:
           # seal-outputs.py reads only the chunks; drop the concatenated stream.
           rm -f "$RUNNER_TEMP/userdata-root.img.zst"
           df -h "$RUNNER_TEMP"
+          ACTUAL_FRAMEWORK_REV="$(git -C UniXNU rev-parse HEAD)"
           python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
+            --framework-revision "$ACTUAL_FRAMEWORK_REV" \
             --out "$RUNNER_TEMP/sealed" --cms-per-file \
             --file "userdata-root.json=$JSON" \
             --chunk-prefix "ud-part=" "$RUNNER_TEMP"/ud-part-* \
             --chunk-stream userdata-root.img.zst \
-            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION"
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$ACTUAL_FRAMEWORK_REV"
 
       - name: Upload sealed userdata
         if: steps.seal.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tb375fc-macos27-userdata-${{ github.run_id }}-${{ github.run_attempt }}
+          name: tb375fc-macos27-userdata-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runner }}
           path: ${{ runner.temp }}/sealed/*
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
-          # Matrix legs share one canonical artifact name; the userdata image
-          # is deterministic, so the last successful leg may replace an
-          # identical earlier upload instead of failing on the name.
-          overwrite: true
 
       - name: Redacted text logs
         id: logs
@@ -836,8 +838,7 @@ jobs:
             echo "## TB375FC macOS 27.3 userdata: ${RESULT:-not-started}"
             echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
             echo "UniXNU: $FRAMEWORK_REVISION; runner: ${{ matrix.runner }}."
-            echo "Encrypted artifact: tb375fc-macos27-userdata-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
-            echo "Matrix legs share one canonical artifact name; check the sealed artifact list when another leg was not acquired."
+            echo "Encrypted artifact: tb375fc-macos27-userdata-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${{ matrix.runner }} (seal: ${SEAL:-skipped}, 7 days)."
             echo "AEA windows are decrypted one at a time and their archives removed (ci/prefetch-userdata-aea.py); raw image and decrypted cache are deleted before sealing."
             echo "No IPSW or plaintext userdata image is published; chunks are encrypted individually."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -970,13 +971,15 @@ jobs:
         id: seal
         if: steps.firmware.outcome == 'success'
         run: |
+          ACTUAL_FRAMEWORK_REV="$(git -C UniXNU rev-parse HEAD)"
           FD="$UEFI_DIR/Build/tb375fcPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
           python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
+            --framework-revision "$ACTUAL_FRAMEWORK_REV" \
             --out "$RUNNER_TEMP/sealed" \
             --file "firmware/SILICIUM_UEFI.fd=$FD" \
             --file "boot/boot.img=$WORK_DIR/boot/boot.img" \
             --file "boot/boot.json=$WORK_DIR/boot/boot.json" \
-            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION" \
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$ACTUAL_FRAMEWORK_REV" \
             --meta "uefi_base=Mu-Silicium@964a886f+Mu_Basecore@7e2a44a"
 
       - name: Upload sealed firmware outputs
@@ -986,7 +989,7 @@ jobs:
           name: tb375fc-macos27-firmware-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sealed/*
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
       - name: Redacted text logs
@@ -1041,7 +1044,7 @@ jobs:
             echo "## TB375FC UEFI firmware + Plan A boot.img: ${RESULT:-not-started}"
             echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA"
             echo "UniXNU: $FRAMEWORK_REVISION; embedded device/uefi-tb375fc overlay on Mu-Silicium 964a886f + Mu_Basecore 7e2a44a."
-            echo "Encrypted artifact: tb375fc-macos27-firmware-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 1 day)."
+            echo "Encrypted artifact: tb375fc-macos27-firmware-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (seal: ${SEAL:-skipped}, 7 days)."
             echo "Plan A boot.img carries BootShim + 8 MiB FD + device DTB (no payload ramdisk); Plan B needs payload.img from the kernel job."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -1134,21 +1137,39 @@ jobs:
               echo "$XCTBIN" >> "$GITHUB_PATH"
               export PATH="$XCTBIN:$PATH"
             else
+              arch="$(uname -m)"
               MM="$RUNNER_TEMP/bin/micromamba"
               mkdir -p "$(dirname "$MM")"
-              curl -Ls -o "$MM" https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-64
-              chmod +x "$MM"
               export MAMBA_ROOT_PREFIX="$RUNNER_TEMP/mamba-root"
-              # conda-forge "llvm" on osx-64 is an 18 kB metapackage (libraries only); the tools
-              # live in "llvm-tools", whose last osx-64 build that actually ships the binaries
-              # (bin/llvm-objcopy verified in the package payload) is 18.1.8 h9ce406d_1.
-              "$MM" create -y -p "$RUNNER_TEMP/llvmtools" -c conda-forge "llvm-tools=18.1.8=h9ce406d_1"
+              if [ "$arch" = "arm64" ]; then
+                curl -Ls -o "$MM" https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-arm64
+                chmod +x "$MM"
+                "$MM" create -y -p "$RUNNER_TEMP/llvmtools" -c conda-forge "llvm-tools=18.1.8"
+              else
+                curl -Ls -o "$MM" https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-64
+                chmod +x "$MM"
+                # conda-forge "llvm" on osx-64 is an 18 kB metapackage (libraries only); the tools
+                # live in "llvm-tools", whose last osx-64 build that actually ships the binaries
+                # (bin/llvm-objcopy verified in the package payload) is 18.1.8 h9ce406d_1.
+                "$MM" create -y -p "$RUNNER_TEMP/llvmtools" -c conda-forge "llvm-tools=18.1.8=h9ce406d_1"
+              fi
               test -x "$RUNNER_TEMP/llvmtools/bin/llvm-objcopy" \
                 || { echo "::error::conda-forge llvm-tools has no llvm-objcopy"; exit 1; }
               echo "$RUNNER_TEMP/llvmtools/bin" >> "$GITHUB_PATH"
               export PATH="$RUNNER_TEMP/llvmtools/bin:$PATH"
             fi
           fi
+          # Locate or install OpenSSL 3 for ci/seal-outputs.py (macOS /usr/bin/openssl is LibreSSL).
+          openssl_bin=""
+          for candidate in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+            [ -x "$candidate" ] && openssl_bin="$candidate" && break
+          done
+          if [ -z "$openssl_bin" ]; then
+            brew install openssl@3
+            openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          fi
+          test -x "$openssl_bin"
+          echo "OPENSSL=$openssl_bin" >> "$GITHUB_ENV"
           command -v ninja >/dev/null 2>&1 || brew install ninja
           python3 -m pip install --quiet meson mako pyyaml packaging
           if ! command -v rustup >/dev/null; then
@@ -1166,9 +1187,9 @@ jobs:
           path: |
             work/mesa-macos-build
             work/rust-target
-          key: tb375fc-mali-macos27-v1-${{ env.MESA_REVISION }}-${{ hashFiles('device/gpu-addon/SOURCES.sha256', 'device/gpu-addon/tools/build-gpu-addon.py') }}
+          key: tb375fc-mali-macos27-v1-${{ runner.arch }}-${{ env.MESA_REVISION }}-${{ hashFiles('device/gpu-addon/SOURCES.sha256', 'device/gpu-addon/tools/build-gpu-addon.py') }}
           restore-keys: |
-            tb375fc-mali-macos27-v1-${{ env.MESA_REVISION }}-
+            tb375fc-mali-macos27-v1-${{ runner.arch }}-${{ env.MESA_REVISION }}-
 
       - name: Check the vendored Mali sources
         run: python3 device/gpu-addon/tools/check-mali-metal.py
@@ -1206,8 +1227,10 @@ jobs:
         id: seal
         if: steps.build.outcome == 'success' && steps.addon.outcome == 'success'
         run: |
+          ACTUAL_FRAMEWORK_REV="$(git -C UniXNU rev-parse HEAD)"
           tar -czf native-mali-bundle.tar.gz -C out-bundle NativeAdrenoMetal.bundle
           python3 device/ci/seal-outputs.py --recipient device/ci/recipient.pem \
+            --framework-revision "$ACTUAL_FRAMEWORK_REV" \
             --out "$RUNNER_TEMP/sealed" \
             --file "bundle/NativeAdrenoMetal.bundle.tar.gz=$PWD/native-mali-bundle.tar.gz" \
             --file "bundle/trust.json=$PWD/out-bundle/trust.json" \
@@ -1215,7 +1238,7 @@ jobs:
             --file "addon/gpuaddon.bin=$PWD/out-addon/gpuaddon.bin" \
             --file "addon/gpuaddon.json=$PWD/out-addon/gpuaddon.json" \
             --file "addon/owner-trust-cdhashes.json=$PWD/out-addon/owner-trust-cdhashes.json" \
-            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$FRAMEWORK_REVISION" \
+            --meta "os_profile=${{ inputs.os }}" --meta "framework_revision=$ACTUAL_FRAMEWORK_REV" \
             --meta "upstream_revision=$UPSTREAM_REVISION" --meta "mesa_revision=$MESA_REVISION" \
             --meta "gpu_addon_installed=false"
 
@@ -1226,7 +1249,7 @@ jobs:
           name: tb375fc-macos27-gpu-addon-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sealed/*
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
       - name: Summary
@@ -1239,7 +1262,7 @@ jobs:
           {
             echo "## TB375FC macOS 27.3 gpu-addon (Pure NativeMetal-on-Mali-G615): ${RESULT:-not-started} (addon: ${ADDON:-skipped}, seal: ${SEAL:-skipped})"
             echo "Public sources: $GITHUB_REPOSITORY@$GITHUB_SHA; UniXNU $FRAMEWORK_REVISION; liimagination $UPSTREAM_REVISION; Mesa $MESA_REVISION."
-            echo "Encrypted artifact: tb375fc-macos27-gpu-addon-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (1 day)."
+            echo "Encrypted artifact: tb375fc-macos27-gpu-addon-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (7 days)."
             echo "gpuaddon.bin carries GPUBundles/NativeAdrenoMetal.bundle and bootshim/apfs_boot_util; with gpu-addon=1 the pinned kernel writes the bundle to the Data volume's /Library/GPUBundles and protects it for IOGPU's trusted-bundle check."
             echo "Not installed by this repository: [payload.runtime] gpu_addon stays false and no kernel argument sets gpu-addon=1. Build only: not a hardware test."
           } >> "$GITHUB_STEP_SUMMARY"

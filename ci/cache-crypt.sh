@@ -2,7 +2,7 @@
 # Encrypted Actions cache for the public repository.
 #
 # The cached XNU work tree and objects are Apple source-derived, so the Actions cache only ever
-# holds ciphertext: tar | zstd | AES-256-CTR, then HMAC-SHA256 over the ciphertext (encrypt-then-MAC).
+# holds ciphertext: tar | zstd | AES-256-CTR, then HMAC-SHA256 over IV + ciphertext (encrypt-then-MAC).
 # KERNEL_CACHE_KEY is a repository secret (hex); workflows from forks never receive it.
 #
 #   cache-crypt.sh pack   <blob-dir> <root> <relative paths...>
@@ -16,7 +16,7 @@ enc_key=$(printf 'enc:%s' "$KERNEL_CACHE_KEY" | "$OPENSSL" dgst -sha256 -r | cut
 mac_key=$(printf 'mac:%s' "$KERNEL_CACHE_KEY" | "$OPENSSL" dgst -sha256 -r | cut -d' ' -f1)
 
 mac() {
-  "$OPENSSL" dgst -sha256 -mac HMAC -macopt "hexkey:$mac_key" -r "$1" | cut -d' ' -f1
+  cat "$1" "$2" | "$OPENSSL" dgst -sha256 -mac HMAC -macopt "hexkey:$mac_key" -r | cut -d' ' -f1
 }
 
 case "$action" in
@@ -32,21 +32,25 @@ case "$action" in
     tar -C "$root" -cf - "${present[@]}" | zstd -q -T0 -3 \
       | "$OPENSSL" enc -aes-256-ctr -K "$enc_key" -iv "$iv" -out "$blob/cache.bin"
     printf '%s\n' "$iv" > "$blob/cache.iv"
-    mac "$blob/cache.bin" > "$blob/cache.mac"
+    mac "$blob/cache.iv" "$blob/cache.bin" > "$blob/cache.mac"
     echo "cache: packed ${#present[@]} paths, $(du -h "$blob/cache.bin" | cut -f1) ciphertext"
     ;;
   unpack)
-    if [ ! -f "$blob/cache.bin" ]; then
-      echo "cache: no restored blob (cold build)"
+    if [ ! -f "$blob/cache.bin" ] || [ ! -f "$blob/cache.mac" ] || [ ! -f "$blob/cache.iv" ]; then
+      echo "cache: no complete restored blob (cold build)"
       exit 0
     fi
-    if [ "$(mac "$blob/cache.bin")" != "$(cat "$blob/cache.mac")" ]; then
+    if [ "$(mac "$blob/cache.iv" "$blob/cache.bin")" != "$(cat "$blob/cache.mac")" ]; then
       echo "cache: HMAC mismatch, ignoring restored blob (cold build)"
       exit 0
     fi
-    "$OPENSSL" enc -d -aes-256-ctr -K "$enc_key" -iv "$(cat "$blob/cache.iv")" -in "$blob/cache.bin" \
-      | zstd -q -d | tar -C "$root" -xf -
-    rm -f "$blob"/cache.bin
+    if ! "$OPENSSL" enc -d -aes-256-ctr -K "$enc_key" -iv "$(cat "$blob/cache.iv")" -in "$blob/cache.bin" \
+      | zstd -q -d | tar -C "$root" -xf -; then
+      echo "cache: unpack failed, continuing with cold build"
+      rm -f "$blob"/cache.bin "$blob"/cache.mac "$blob"/cache.iv
+      exit 0
+    fi
+    rm -f "$blob"/cache.bin "$blob"/cache.mac "$blob"/cache.iv
     echo "cache: restored and verified"
     ;;
   *)

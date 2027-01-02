@@ -810,12 +810,12 @@ def main():
         objects.append(stub_obj)
 
     # No definition and no reference to any original class symbol may survive.
-    undefined = subprocess.check_output(['xcrun', 'nm', '-gU', *map(str, objects)], text=True)
+    undefined = subprocess.check_output(['xcrun', 'nm', '-u', *map(str, objects)], text=True)
+    defined = subprocess.check_output(['xcrun', 'nm', '-g', '-U', '-n', *map(str, objects)], text=True)
     for original in ('IOMobileFramebufferLegacy', 'IOMobileFramebuffer', 'IOAVElement',
                      'native_legacy_surface_create', 'native_legacy_surface_allocate'):
-        if original in undefined:
+        if original in undefined or original in defined:
             raise SystemExit(f'Archive references an original family symbol: {original}')
-    defined = subprocess.check_output(['xcrun', 'nm', '-g', '-U', '-n', *map(str, objects)], text=True)
     for symbol in ('__ZTV19NativeLegacyDisplay', '__ZN19NativeLegacyDisplay10gMetaClassE',
                    'native_tb710fu_legacy_parent', 'native_tb710fu_gop_display_start'):
         if defined.count(symbol) != 1:

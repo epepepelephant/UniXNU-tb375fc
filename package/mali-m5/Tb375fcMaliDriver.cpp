@@ -381,15 +381,17 @@ static uint8_t *loadMaliFwFromVfs(size_t *len_out) {
     uint8_t *buf = static_cast<uint8_t *>(IOMallocData(sz));
     if (!buf) return nullptr;
     memcpy(buf, kTb375fcMaliCsfFwData, sz);
-    *len_out = sz;
     const char *bad = maliFwRejected(buf, sz);
     if (bad) {
         IOLog("Tb375fcMali: embedded mali_csffw slot is a placeholder (%zu B, %s check failed); MCU will stay offline\n",
               sz, bad);
-    } else {
-        IOLog("Tb375fcMali: loaded embedded mali_csffw.bin (%zu B, magic=0x%x, iface=0x%08x)\n",
-              sz, *reinterpret_cast<const uint32_t *>(buf), kMaliFwIfaceVer);
+        IOFreeData(buf, sz);
+        *len_out = 0;
+        return nullptr;
     }
+    *len_out = sz;
+    IOLog("Tb375fcMali: loaded embedded mali_csffw.bin (%zu B, magic=0x%x, iface=0x%08x)\n",
+          sz, *reinterpret_cast<const uint32_t *>(buf), kMaliFwIfaceVer);
     return buf;
 }
 

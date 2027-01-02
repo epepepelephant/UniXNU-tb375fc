@@ -307,6 +307,7 @@ static void desktop_late_probe_thread(void *, wait_result_t)
     if (&tb375fc_backlight_probe) tb375fc_backlight_probe();
     if (&tb375fc_touch_probe) tb375fc_touch_probe();
     if (&tb375fc_buttons_probe) tb375fc_buttons_probe();
+    (void)thread_terminate(current_thread());
 }
 
 extern "C" void native_source_storage_start(void)

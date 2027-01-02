@@ -196,14 +196,15 @@ extern "C" bool native_source_root_policies_load(void)
         uint32_t tableLba = 0;
         if (!locateTable(manifestLba, imageBytes, tableBytes, &tableLba)) return false;
         const uint64_t envelopeBytes = VR_HEADER_BYTES + VR_SIGNATURE_BYTES + tableBytes;
-        const vm_size_t splicedBytes = round_page(static_cast<vm_size_t>(envelopeBytes));
+        const uint32_t readBlocks = static_cast<uint32_t>((tableBytes + TB375FC_UFS_BLOCK - 1) / TB375FC_UFS_BLOCK);
+        const vm_size_t splicedBytes = round_page(static_cast<vm_size_t>(
+            VR_HEADER_BYTES + VR_SIGNATURE_BYTES + static_cast<uint64_t>(readBlocks) * TB375FC_UFS_BLOCK));
         vm_offset_t spliced = 0;
         if (kmem_alloc(kernel_map, &spliced, splicedBytes,
                 static_cast<kma_flags_t>(KMA_KOBJECT | KMA_DATA), VM_KERN_MEMORY_SECURITY) != KERN_SUCCESS)
             return false;
         memcpy(reinterpret_cast<void *>(spliced), manifest, VR_HEADER_BYTES + VR_SIGNATURE_BYTES);
-        if (!readLbaBlocks(tableLba,
-                (uint32_t)((tableBytes + TB375FC_UFS_BLOCK - 1) / TB375FC_UFS_BLOCK),
+        if (!readLbaBlocks(tableLba, readBlocks,
                 reinterpret_cast<uint8_t *>(spliced) + VR_HEADER_BYTES + VR_SIGNATURE_BYTES)) return false;
         if (mach_vm_protect(kernel_map, spliced, splicedBytes, TRUE, VM_PROT_READ) != KERN_SUCCESS)
             return false;

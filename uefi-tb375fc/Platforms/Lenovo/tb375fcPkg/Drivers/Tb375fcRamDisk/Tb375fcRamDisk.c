@@ -38,6 +38,7 @@
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
+#include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/BlockIo.h>
@@ -111,10 +112,32 @@ STATIC_ASSERT (sizeof (TB375FC_UEPL_HEADER) == 80, "UEPL header layout is 80 byt
 #define TB375FC_BEACON_ROWS    64U
 #define TB375FC_BEACON_COLOR   0xFFFF00FFU      /* magenta, BGRA */
 
+//
+// MediaTek MT6897 TOPRGU hardware watchdog restart register.
+// LK hands off with TOPRGU armed (~30 s, MODE=0x7d).  Never write MODE
+// (0x1C00A000); only kick the counter via WDT_RESTART during UEPL decode and
+// bounded boot-services wait so real hangs still reset back to Android.
+//
+#define TB375FC_WDT_RESTART_REG       0x1C00A008ULL
+#define TB375FC_WDT_RESTART_KEY       0x00001971U
+#define TB375FC_LZMA_PET_CHUNK        (4U * 1024U * 1024U)
+#define TB375FC_WDT_PET_PERIOD_100NS  (5ULL * 1000ULL * 1000ULL * 10ULL) /* 5 s */
+#define TB375FC_WDT_PET_MAX_TICKS     36U                                /* 180 s */
+
 
 STATIC EFI_BLOCK_IO_MEDIA  mMedia;
 STATIC UINT8               mRawDevicePath[sizeof (VENDOR_DEVICE_PATH) + sizeof (EFI_DEVICE_PATH_PROTOCOL)];
 STATIC UINT64              mVolumeBase;
+STATIC EFI_EVENT           mWdtPetEvent;
+STATIC UINT32              mWdtPetTicks;
+
+STATIC
+EFI_STATUS
+EFIAPI
+RamDiskReset (
+  IN EFI_BLOCK_IO_PROTOCOL  *This,
+  IN BOOLEAN                ExtendedVerification
+  );
 
 STATIC
 EFI_STATUS
@@ -148,16 +171,53 @@ RamDiskFlushBlocks (
 STATIC EFI_BLOCK_IO_PROTOCOL  mBlockIo = {
   EFI_BLOCK_IO_PROTOCOL_REVISION,
   &mMedia,
-  (EFI_BLOCK_RESET)     RamDiskFlushBlocks,
+  RamDiskReset,
   RamDiskReadBlocks,
   RamDiskWriteBlocks,
   RamDiskFlushBlocks
 };
 
 /**
+  Pet the MediaTek TOPRGU hardware watchdog without altering MODE.
+**/
+STATIC
+VOID
+PetToprguWatchdog (
+  VOID
+  )
+{
+  MmioWrite32 ((UINTN)TB375FC_WDT_RESTART_REG, TB375FC_WDT_RESTART_KEY);
+}
+
+/**
+  Bounded periodic timer callback that keeps TOPRGU alive during menu wait
+  and DarwinBoot payload loading, then auto-stops after ~180 s so real hangs
+  still trigger a hardware reset.
+**/
+STATIC
+VOID
+EFIAPI
+Tb375fcWdtPetCallback (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  (VOID)Context;
+
+  if (mWdtPetTicks >= TB375FC_WDT_PET_MAX_TICKS) {
+    gBS->SetTimer (Event, TimerCancel, 0);
+    return;
+  }
+
+  mWdtPetTicks++;
+  PetToprguWatchdog ();
+}
+
+/**
   Check whether Address starts a FAT boot sector carrying the payload label.
 
   @param[in]  Address  Candidate sector address.
+  @param[in]  MaxSize  Maximum permitted volume size in bytes.
   @param[out] Size     Volume size in bytes when the sector matches.
 
   @retval TRUE   The sector is a FAT boot sector labelled TB375FC.
@@ -167,6 +227,7 @@ STATIC
 BOOLEAN
 IsPayloadFat (
   IN  UINTN   Address,
+  IN  UINT64  MaxSize,
   OUT UINT64  *Size
   )
 {
@@ -220,7 +281,7 @@ IsPayloadFat (
   *Size = SectorCount16 != 0
             ? (UINT64)SectorCount16 * TB375FC_BLOCK_SIZE
             : (UINT64)SectorCount32 * TB375FC_BLOCK_SIZE;
-  return (*Size >= TB375FC_BLOCK_SIZE) && (*Size <= 0x40000000ULL);
+  return (*Size >= TB375FC_BLOCK_SIZE) && (*Size <= MaxSize);
 }
 
 /**
@@ -340,6 +401,22 @@ RamDiskWriteBlocks (
 }
 
 /**
+  Reset the block device: nothing to do for RAM.
+**/
+STATIC
+EFI_STATUS
+EFIAPI
+RamDiskReset (
+  IN EFI_BLOCK_IO_PROTOCOL  *This,
+  IN BOOLEAN                ExtendedVerification
+  )
+{
+  (VOID)This;
+  (VOID)ExtendedVerification;
+  return EFI_SUCCESS;
+}
+
+/**
   Flush the block device: nothing to do for RAM.
 **/
 STATIC
@@ -372,6 +449,12 @@ Tb375fcExitBootBeacon (
   UINTN            Count;
   UINTN            Index;
 
+  if (mWdtPetEvent != NULL) {
+    gBS->SetTimer (mWdtPetEvent, TimerCancel, 0);
+  }
+
+  PetToprguWatchdog ();
+
   Pixel = (volatile UINT32 *)(UINTN)TB375FC_FB_BASE;
   Count = (UINTN)TB375FC_FB_WIDTH * TB375FC_BEACON_ROWS;
   for (Index = 0; Index < Count; Index++) {
@@ -379,6 +462,7 @@ Tb375fcExitBootBeacon (
   }
 
   gBS->Stall (300000);
+  PetToprguWatchdog ();
 }
 
 //
@@ -439,9 +523,11 @@ DecodeUeplContainer (
 {
   CONST TB375FC_UEPL_HEADER  *Header;
   CONST UINT8                *Source;
+  CONST UINT8                *SrcCursor;
   UINT8                      *Destination;
-  SizeT                      SourceLength;
+  SizeT                      RemainingIn;
   SizeT                      DestinationLength;
+  CLzmaDec                   Decoder;
   ELzmaStatus                LzmaStatus;
   SRes                       LzmaResult;
   ISzAlloc                   Alloc;
@@ -465,37 +551,100 @@ DecodeUeplContainer (
   }
 
   Source = (CONST UINT8 *)(UINTN)(TB375FC_PLANB_BASE + TB375FC_UEPL_DATA_OFF);
+  PetToprguWatchdog ();
   if (CalculateCrc32 ((VOID *)Source, (UINTN)Header->CompressedSize) != Header->CompressedCrc32) {
     return EFI_CRC_ERROR;
   }
 
+  PetToprguWatchdog ();
+
   Destination       = (UINT8 *)(UINTN)TB375FC_RAMDISK_BASE;
   DestinationLength = (SizeT)Header->Size;
-  SourceLength      = (SizeT)Header->CompressedSize - TB375FC_UEPL_LZMA_HEADER;
+  SrcCursor         = Source + TB375FC_UEPL_LZMA_HEADER;
+  RemainingIn       = (SizeT)Header->CompressedSize - TB375FC_UEPL_LZMA_HEADER;
+
+  if (RemainingIn < 5) {
+    return EFI_COMPROMISED_DATA;
+  }
 
   mUeplLzmaUsed = 0;
   Alloc.Alloc   = UeplLzmaAlloc;
   Alloc.Free    = UeplLzmaFree;
-  LzmaResult    = LzmaDecode (
-                    Destination,
-                    &DestinationLength,
-                    Source + TB375FC_UEPL_LZMA_HEADER,
-                    &SourceLength,
-                    Source,
-                    5,
-                    LZMA_FINISH_END,
-                    &LzmaStatus,
-                    &Alloc
-                    );
-  if ((LzmaResult != SZ_OK) || (DestinationLength != (SizeT)Header->Size)) {
+
+  LzmaDec_Construct (&Decoder);
+  LzmaResult = LzmaDec_AllocateProbs (&Decoder, Source, LZMA_PROPS_SIZE, &Alloc);
+  if (LzmaResult != SZ_OK) {
     return EFI_COMPROMISED_DATA;
   }
 
+  Decoder.dic        = Destination;
+  Decoder.dicBufSize = DestinationLength;
+  LzmaDec_Init (&Decoder);
+  LzmaStatus = LZMA_STATUS_NOT_SPECIFIED;
+
+  while (Decoder.dicPos < DestinationLength) {
+    SizeT            PrevDicPos;
+    SizeT            TargetLimit;
+    SizeT            InProcessed;
+    ELzmaFinishMode  FinishMode;
+
+    PetToprguWatchdog ();
+
+    PrevDicPos  = Decoder.dicPos;
+    TargetLimit = PrevDicPos + TB375FC_LZMA_PET_CHUNK;
+    if ((TargetLimit < PrevDicPos) || (TargetLimit >= DestinationLength)) {
+      TargetLimit = DestinationLength;
+      FinishMode  = LZMA_FINISH_END;
+    } else {
+      FinishMode  = LZMA_FINISH_ANY;
+    }
+
+    InProcessed = RemainingIn;
+    LzmaResult  = LzmaDec_DecodeToDic (
+                    &Decoder,
+                    TargetLimit,
+                    SrcCursor,
+                    &InProcessed,
+                    FinishMode,
+                    &LzmaStatus
+                    );
+    SrcCursor   += InProcessed;
+    RemainingIn -= InProcessed;
+
+    if (LzmaResult != SZ_OK) {
+      break;
+    }
+
+    if (LzmaStatus == LZMA_STATUS_FINISHED_WITH_MARK) {
+      break;
+    }
+
+    if (LzmaStatus == LZMA_STATUS_NEEDS_MORE_INPUT) {
+      LzmaResult = SZ_ERROR_INPUT_EOF;
+      break;
+    }
+
+    if ((Decoder.dicPos == PrevDicPos) && (InProcessed == 0)) {
+      LzmaResult = SZ_ERROR_DATA;
+      break;
+    }
+  }
+
+  LzmaDec_FreeProbs (&Decoder, &Alloc);
+  PetToprguWatchdog ();
+
+  if ((LzmaResult != SZ_OK) || (Decoder.dicPos != (SizeT)Header->Size)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  PetToprguWatchdog ();
   if (CalculateCrc32 (Destination, (UINTN)Header->Size) != Header->Crc32) {
     return EFI_CRC_ERROR;
   }
 
-  if (!IsPayloadFat ((UINTN)Destination, &FatSize) || (FatSize > Header->Size)) {
+  PetToprguWatchdog ();
+
+  if (!IsPayloadFat ((UINTN)Destination, Header->Size, &FatSize) || (FatSize > Header->Size)) {
     return EFI_COMPROMISED_DATA;
   }
 
@@ -534,6 +683,35 @@ Tb375fcRamDiskEntry (
   */
 
   //
+  // Kick TOPRGU immediately and arm a bounded periodic timer (5 s period,
+  // auto-stops after ~180 s) so DXE, menu navigation, and DarwinBoot kernel
+  // loading do not hit LK's ~30 s watchdog while real hangs still reset.
+  //
+  PetToprguWatchdog ();
+  mWdtPetTicks = 0;
+  mWdtPetEvent = NULL;
+  Status = gBS->CreateEvent (
+                  EVT_TIMER | EVT_NOTIFY_SIGNAL,
+                  TPL_NOTIFY,
+                  Tb375fcWdtPetCallback,
+                  NULL,
+                  &mWdtPetEvent
+                  );
+  if (!EFI_ERROR (Status)) {
+    Status = gBS->SetTimer (
+                    mWdtPetEvent,
+                    TimerPeriodic,
+                    TB375FC_WDT_PET_PERIOD_100NS
+                    );
+    if (EFI_ERROR (Status)) {
+      gBS->CloseEvent (mWdtPetEvent);
+      mWdtPetEvent = NULL;
+    }
+  }
+
+  DEBUG ((DEBUG_ERROR, "TB375FC: TOPRGU pet timer -> %r\n", Status));
+
+  //
   // Register the bring-up beacon first: it must survive whatever the payload
   // does later, and it works even when the volume is missing.
   //
@@ -554,23 +732,31 @@ Tb375fcRamDiskEntry (
   if (*(CONST UINT32 *)(UINTN)TB375FC_PLANB_BASE == TB375FC_UEPL_MAGIC) {
     Status = DecodeUeplContainer ();
     if (!EFI_ERROR (Status)) {
-      if (IsPayloadFat ((UINTN)TB375FC_RAMDISK_BASE, &Size)) {
+      if (IsPayloadFat ((UINTN)TB375FC_RAMDISK_BASE, TB375FC_UEPL_MAX_FAT, &Size)) {
         DEBUG ((DEBUG_ERROR, "TB375FC: UEPL-LZMA payload FAT volume at 0x%lx (%lu bytes)\n", TB375FC_RAMDISK_BASE, Size));
         return Publish (TB375FC_RAMDISK_BASE, Size);
       }
 
       DEBUG ((DEBUG_ERROR, "TB375FC: decoded UEPL payload at 0x%lx has no TB375FC FAT volume\n", TB375FC_RAMDISK_BASE));
+      Status = EFI_COMPROMISED_DATA;
     } else {
       DEBUG ((DEBUG_ERROR, "TB375FC: UEPL container at 0x%lx rejected: %r\n", TB375FC_PLANB_BASE, Status));
     }
+
+    //
+    // Scrub sector 0 at the UEPL destination and fail closed: never fall
+    // through to publish a partially decoded or CRC-failed volume.
+    //
+    ZeroMem ((VOID *)(UINTN)TB375FC_RAMDISK_BASE, TB375FC_BLOCK_SIZE);
+    return Status;
   }
 
-  if (IsPayloadFat ((UINTN)TB375FC_PLANB_BASE, &Size)) {
+  if (IsPayloadFat ((UINTN)TB375FC_PLANB_BASE, TB375FC_UEPL_CONTAINER_MAX, &Size)) {
     DEBUG ((DEBUG_ERROR, "TB375FC: Plan B payload FAT volume at 0x%lx (%lu bytes)\n", TB375FC_PLANB_BASE, Size));
     return Publish (TB375FC_PLANB_BASE, Size);
   }
 
-  if (IsPayloadFat ((UINTN)TB375FC_RAMDISK_BASE, &Size)) {
+  if (IsPayloadFat ((UINTN)TB375FC_RAMDISK_BASE, TB375FC_UEPL_MAX_FAT, &Size)) {
     DEBUG ((DEBUG_ERROR, "TB375FC: UEPL payload FAT volume at 0x%lx (%lu bytes)\n", TB375FC_RAMDISK_BASE, Size));
     return Publish (TB375FC_RAMDISK_BASE, Size);
   }

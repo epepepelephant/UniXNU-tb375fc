@@ -620,6 +620,22 @@ static bool handleVcpMemAllocShmIfNeeded(const VdecVcpIpiMsg &rx) {
     return true;
 }
 
+static void copyFromArenaWords(void *dst, const volatile uint8_t *src, size_t nbytes) {
+    if (((reinterpret_cast<uintptr_t>(src) & 3u) == 0u) && ((nbytes & 3u) == 0u)) {
+        uint32_t *d = static_cast<uint32_t *>(dst);
+        const volatile uint32_t *s = reinterpret_cast<const volatile uint32_t *>(src);
+        const size_t words = nbytes / 4u;
+        for (size_t k = 0u; k < words; ++k) {
+            d[k] = s[k];
+        }
+    } else {
+        uint8_t *d = static_cast<uint8_t *>(dst);
+        for (size_t k = 0u; k < nbytes; ++k) {
+            d[k] = src[k];
+        }
+    }
+}
+
 static void parseQueryCapPayload(uint32_t capId, uint64_t vcuDataAddr) {
     const uint64_t busBase = gVdec.arenaIova ? gVdec.arenaIova : gVdec.arenaPa;
     if (!gVdec.arenaVa || busBase == 0ULL || vcuDataAddr == 0ULL) return;
@@ -638,14 +654,16 @@ static void parseQueryCapPayload(uint32_t capId, uint64_t vcuDataAddr) {
         return;
     }
 
-    const uint8_t *src = gVdec.arenaNcVa ? const_cast<const uint8_t *>(reinterpret_cast<const volatile uint8_t *>(gVdec.arenaNcVa + off)) : (gVdec.arenaVa + off);
+    const volatile uint8_t *src = gVdec.arenaNcVa
+        ? (gVdec.arenaNcVa + off)
+        : static_cast<const volatile uint8_t *>(gVdec.arenaVa + off);
     cacheFlushRange(gVdec.arenaVa + off, expectedBytes);
 
     if (capId == VDEC_GET_PARAM_CAP_FORMATS) {
         uint32_t count = 0u;
         for (uint32_t i = 0u; i < 128u; ++i) {
             VdecMtkVideoFmt fmt = {};
-            memcpy(&fmt, src + i * sizeof(VdecMtkVideoFmt), sizeof(fmt));
+            copyFromArenaWords(&fmt, src + i * sizeof(VdecMtkVideoFmt), sizeof(fmt));
             if (fmt.fourcc == 0u) continue;
             ++count;
             if (count <= 32u) {
@@ -660,7 +678,7 @@ static void parseQueryCapPayload(uint32_t capId, uint64_t vcuDataAddr) {
               count, (unsigned long long)off);
         if (count == 0u) {
             uint32_t w[8] = {};
-            memcpy(w, src, sizeof(w));
+            copyFromArenaWords(w, src, sizeof(w));
             IOLog("Tb375fcVdec:   fmt raw[0..7]: %08x %08x %08x %08x %08x %08x %08x %08x\n",
                   w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
         }
@@ -668,7 +686,7 @@ static void parseQueryCapPayload(uint32_t capId, uint64_t vcuDataAddr) {
         uint32_t count = 0u;
         for (uint32_t i = 0u; i < 128u; ++i) {
             VdecMtkCodecFramesizes fs = {};
-            memcpy(&fs, src + i * sizeof(VdecMtkCodecFramesizes), sizeof(fs));
+            copyFromArenaWords(&fs, src + i * sizeof(VdecMtkCodecFramesizes), sizeof(fs));
             if (fs.fourcc == 0u) continue;
             if (fs.fourcc == 0x34363248u) gVdec.codecMask |= TB375FC_VDEC_CAP_H264;
             else if (fs.fourcc == 0x35363248u) gVdec.codecMask |= TB375FC_VDEC_CAP_H265;
@@ -3545,7 +3563,7 @@ static void closeSessionLocked(VdecSession *s) {
     memset(s, 0, sizeof(*s));
 }
 
-static void vdecM1Worker(void * /*param*/, wait_result_t /*wr*/) {
+static void vdecM1WorkerBody() {
     IOSleep(250);
     IOLog("Tb375fcVdec: M1 VCP RV55 bring-up worker starting (vdec=%u)\n", gVdec.bootArgMode);
 
@@ -3803,6 +3821,11 @@ static void vdecM1Worker(void * /*param*/, wait_result_t /*wr*/) {
         runM2H264SelfTest();
     }
     gVdec.status.probe_completed = true;
+}
+
+static void vdecM1Worker(void * /*param*/, wait_result_t /*wr*/) {
+    vdecM1WorkerBody();
+    (void)thread_terminate(current_thread());
 }
 
 } /* anonymous namespace */
