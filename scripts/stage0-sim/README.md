@@ -8,7 +8,7 @@
 
 - `stage0_picker.h`：核心状态机数据结构、事件/动作定义、热重启触控重初始化状态、回调接口、只读视图模型契约及 `STAGE0_RLE_V1` 零堆瓦片解码原语。
 - `stage0_picker.c`：核心状态机与 RLE 解码实现（仅依赖 `<stdint.h>`、`<stdbool.h>`、`<stddef.h>`，无任何 libc 动态分配或宿主 I/O）。
-- `test_stage0_picker.c`：主机侧单元测试套件（覆盖 **23 个**核心与边界场景）。
+- `test_stage0_picker.c`：主机侧单元测试套件（覆盖 **27 个**核心与边界场景）。
 - `Makefile`：使用 `-Wall -Wextra -Werror -std=c99 -pedantic` 构建测试，同时执行 `-ffreestanding -fno-builtin` 裸机编译检查。
 
 ## 编译与运行
@@ -45,7 +45,7 @@ make clean
    - 通过 `CNTPCT_EL0` 计算经过的毫秒数 `delta_ms`，调用 `stage0_picker_tick(picker, delta_ms)`。
 
 4. **无堆图形渲染（`stage0_rle_decode_tile` / `stage0_rle_blit_tile`）**：
-   - `stage0_fb.c` 可将编译期内嵌的 `STAGE0_RLE_V1` 调色板索引图标/确认对勾直接通过 `stage0_rle_blit_tile(..., transparent_index0 = true)` 流式绘制到线性帧缓冲，零 `malloc`、零整图中间缓冲，并自动拒绝任何截断、溢出、越界或非法调色板流。
+   - `stage0_fb.c` 可将编译期内嵌的 `STAGE0_RLE_V1` 调色板索引图标/确认对勾直接通过 `stage0_rle_blit_tile(..., fb_width, fb_height, fb_stride_pixels, dst_x, dst_y, transparent_index0 = true)` 流式绘制到线性帧缓冲（支持独立行步长 `fb_stride_pixels >= fb_width`），零 `malloc`、零整图中间缓冲，并通过零内存预扫描确保任何截断、溢出、越界或非法调色板流都不会污染目标帧缓冲。
 
 5. **动作分发与失败回退**：
    - 当返回非 `STAGE0_ACTION_NONE` 时退出等待循环并分发：

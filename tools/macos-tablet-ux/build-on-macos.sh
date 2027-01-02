@@ -5,18 +5,18 @@
 # Usage:
 #   ./build-on-macos.sh [--dry-run] [--install-dir <path>]
 #
-# Targets built into staging dir (mktemp -d) and atomically moved into
-# ~/Library/Application Support/TB375FC-Desktop/ (refuses to overwrite existing target):
-#   - tb375fc-gestures-daemon.js -> TB375FC-Gestures.app      (local.tb375fc.gestures-daemon)
-#   - tb375fc-window-guard.js    -> TB375FC-WindowGuard.app   (local.tb375fc.window-guard)
-#   - tb375fc-layout-guard.js    -> TB375FC-LayoutGuard.app   (local.tb375fc.layout-guard)
+# Targets built into staging dir (same-volume mktemp -d) and atomically moved into
+# ~/Library/Application Support/TB375FC-Desktop/apps (refuses to overwrite existing target):
+#   - tb375fc-gestures-daemon.js -> TB375FC-Gestures.app      (local.tb375fc.gestures-daemon, stay-open -s)
+#   - tb375fc-window-guard.js    -> TB375FC-WindowGuard.app   (local.tb375fc.window-guard, one-shot)
+#   - tb375fc-layout-guard.js    -> TB375FC-LayoutGuard.app   (local.tb375fc.layout-guard, one-shot)
 #   - tb375fc-display-helper.swift (optional, if swiftc is installed) -> tb375fc-display-helper
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DRY_RUN=0
-INSTALL_DIR="${HOME}/Library/Application Support/TB375FC-Desktop"
+INSTALL_DIR="${HOME}/Library/Application Support/TB375FC-Desktop/apps"
 STAGING_DIR=""
 
 usage() {
@@ -27,7 +27,7 @@ Options:
   --dry-run             Validate source files and print planned build/sign/install steps
                         without requiring macOS tools (safe to run on Linux host).
   --install-dir <path>  Override install destination
-                        (default: ~/Library/Application Support/TB375FC-Desktop).
+                        (default: ~/Library/Application Support/TB375FC-Desktop/apps).
   -h, --help            Show this help message.
 EOF
 }
@@ -77,11 +77,12 @@ log_fail() {
   printf '[FAIL] %s\n' "$*" >&2
 }
 
-# JXA build matrix: "<source_file>:<app_name>:<bundle_id>"
+# JXA build matrix: "<source_file>:<app_name>:<bundle_id>:<stay_open>"
+# Only the resident gestures daemon uses stay-open (-s); one-shot guards omit -s.
 JXA_TARGETS=(
-  "tb375fc-gestures-daemon.js:TB375FC-Gestures.app:local.tb375fc.gestures-daemon"
-  "tb375fc-window-guard.js:TB375FC-WindowGuard.app:local.tb375fc.window-guard"
-  "tb375fc-layout-guard.js:TB375FC-LayoutGuard.app:local.tb375fc.layout-guard"
+  "tb375fc-gestures-daemon.js:TB375FC-Gestures.app:local.tb375fc.gestures-daemon:1"
+  "tb375fc-window-guard.js:TB375FC-WindowGuard.app:local.tb375fc.window-guard:0"
+  "tb375fc-layout-guard.js:TB375FC-LayoutGuard.app:local.tb375fc.layout-guard:0"
 )
 
 SWIFT_SRC="${SCRIPT_DIR}/tb375fc-display-helper.swift"
@@ -89,7 +90,7 @@ PLIST_BUDDY="/usr/libexec/PlistBuddy"
 
 # 1. Verify source files exist
 for entry in "${JXA_TARGETS[@]}"; do
-  IFS=':' read -r src_file _ _ <<< "${entry}"
+  IFS=':' read -r src_file _ _ _ <<< "${entry}"
   if [[ ! -f "${SCRIPT_DIR}/${src_file}" ]]; then
     log_fail "Missing required JXA source: ${SCRIPT_DIR}/${src_file}"
     exit 1
@@ -97,8 +98,8 @@ for entry in "${JXA_TARGETS[@]}"; do
 done
 log_info "Verified all ${#JXA_TARGETS[@]} JXA source files in ${SCRIPT_DIR}"
 
-# 2. Check target directory safety (refuse overwrite to protect existing backups)
-if [[ -e "${INSTALL_DIR}" ]]; then
+# 2. Check target directory safety (refuse overwrite to protect existing backups or symlinks)
+if [[ -e "${INSTALL_DIR}" || -L "${INSTALL_DIR}" ]]; then
   if [[ "${DRY_RUN}" -eq 1 ]]; then
     log_dry "Target already exists (${INSTALL_DIR}); real run would refuse overwrite to protect backup."
   else
@@ -137,19 +138,33 @@ else
   log_dry "Host environment: ${OS_NAME} ${ARCH_NAME} (skipping macOS arm64 & toolchain enforcement)"
 fi
 
-# 4. Create isolated staging directory
-STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tb375fc-build.XXXXXX")"
-log_info "Created staging directory: ${STAGING_DIR}"
+# 4. Create isolated staging directory under INSTALL_PARENT for same-volume atomic move
+INSTALL_PARENT="$(dirname "${INSTALL_DIR}")"
+if [[ "${DRY_RUN}" -eq 1 ]]; then
+  STAGING_DIR="${INSTALL_PARENT}/.tb375fc-build.DRYRUN"
+  log_dry "mkdir -p \"${INSTALL_PARENT}\""
+  log_dry "STAGING_DIR=\$(mktemp -d \"${INSTALL_PARENT}/.tb375fc-build.XXXXXX\")"
+else
+  mkdir -p "${INSTALL_PARENT}"
+  STAGING_DIR="$(mktemp -d "${INSTALL_PARENT}/.tb375fc-build.XXXXXX")"
+  log_info "Created same-volume staging directory: ${STAGING_DIR}"
+fi
 
 build_jxa_app() {
   local src_path="$1"
   local app_name="$2"
   local bundle_id="$3"
+  local stay_open="$4"
   local app_path="${STAGING_DIR}/${app_name}"
   local plist_path="${app_path}/Contents/Info.plist"
+  local compile_args=(-l JavaScript)
+
+  if [[ "${stay_open}" -eq 1 ]]; then
+    compile_args+=(-s)
+  fi
 
   if [[ "${DRY_RUN}" -eq 1 ]]; then
-    log_dry "osacompile -l JavaScript -s -o \"${app_path}\" \"${src_path}\""
+    log_dry "osacompile ${compile_args[*]} -o \"${app_path}\" \"${src_path}\""
     log_dry "${PLIST_BUDDY} -c \"Set :CFBundleIdentifier ${bundle_id}\" \"${plist_path}\" || Add"
     log_dry "${PLIST_BUDDY} -c \"Add :LSUIElement bool true\" \"${plist_path}\""
     log_dry "plutil -lint \"${plist_path}\""
@@ -158,8 +173,8 @@ build_jxa_app() {
     return 0
   fi
 
-  log_info "Compiling ${src_path##*/} -> ${app_name} (${bundle_id})"
-  osacompile -l JavaScript -s -o "${app_path}" "${src_path}"
+  log_info "Compiling ${src_path##*/} -> ${app_name} (${bundle_id}, stay_open=${stay_open})"
+  osacompile "${compile_args[@]}" -o "${app_path}" "${src_path}"
 
   if "${PLIST_BUDDY}" -c "Print :CFBundleIdentifier" "${plist_path}" >/dev/null 2>&1; then
     "${PLIST_BUDDY}" -c "Set :CFBundleIdentifier ${bundle_id}" "${plist_path}"
@@ -179,8 +194,8 @@ build_jxa_app() {
 }
 
 for entry in "${JXA_TARGETS[@]}"; do
-  IFS=':' read -r src_file app_name bundle_id <<< "${entry}"
-  build_jxa_app "${SCRIPT_DIR}/${src_file}" "${app_name}" "${bundle_id}"
+  IFS=':' read -r src_file app_name bundle_id stay_open <<< "${entry}"
+  build_jxa_app "${SCRIPT_DIR}/${src_file}" "${app_name}" "${bundle_id}" "${stay_open}"
 done
 
 # 5. Optional Swift display helper compilation (if swiftc is available)
@@ -199,14 +214,12 @@ if [[ -f "${SWIFT_SRC}" ]]; then
 fi
 
 # 6. Atomic install into target directory
-INSTALL_PARENT="$(dirname "${INSTALL_DIR}")"
 if [[ "${DRY_RUN}" -eq 1 ]]; then
-  log_dry "mkdir -p \"${INSTALL_PARENT}\""
-  log_dry "mv \"${STAGING_DIR}\" \"${INSTALL_DIR}\"  # atomic move (refuses overwrite)"
+  log_dry "mv \"${STAGING_DIR}\" \"${INSTALL_DIR}\"  # same-volume atomic move (refuses overwrite)"
+  STAGING_DIR=""
   log_info "Dry-run completed successfully."
 else
-  mkdir -p "${INSTALL_PARENT}"
-  if [[ -e "${INSTALL_DIR}" ]]; then
+  if [[ -e "${INSTALL_DIR}" || -L "${INSTALL_DIR}" ]]; then
     log_fail "Target appeared during build (${INSTALL_DIR}); aborting without overwrite."
     exit 1
   fi

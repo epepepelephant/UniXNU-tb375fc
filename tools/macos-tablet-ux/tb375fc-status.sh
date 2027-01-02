@@ -65,8 +65,10 @@ parse_args() {
 
 json_escape() {
     local s="$1"
-    s="${s//\\/\\\\}"
-    s="${s//\"/\\\"}"
+    local bs='\\'
+    local q='\"'
+    s="${s//\\/$bs}"
+    s="${s//\"/$q}"
     s="${s//$'\n'/\\n}"
     s="${s//$'\r'/}"
     s="${s//$'\t'/\\t}"
@@ -139,6 +141,7 @@ collect_macos_readonly() {
 
     local wifi_dev wifi_net
     wifi_dev="$(networksetup -listallhardwareports 2>/dev/null | awk '/Wi-Fi|AirPort/{getline; print $2; exit}' || printf 'en0')"
+    wifi_dev="${wifi_dev:-en0}"
     wifi_net="$(networksetup -getairportnetwork "$wifi_dev" 2>/dev/null | head -n 1 || printf 'unavailable')"
     NETWORK_SUMMARY="${wifi_dev}: ${wifi_net}"
 }

@@ -15,16 +15,21 @@
     .\TB375FC-Flash.cmd -Agent
     .\TB375FC-Flash.cmd -Agent -Json
     .\TB375FC-Flash.cmd -VerifyBackup C:\tb375fc\backup\copy1 D:\tb375fc-backup\copy2
+    .\TB375FC-Flash.cmd -VerifyBackup -CopyA C:\tb375fc\backup\copy1 -CopyB D:\tb375fc-backup\copy2
 #>
 
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$CheckOnly,
     [switch]$Agent,
-    [string[]]$VerifyBackup,
+    [switch]$VerifyBackup,
+    [string]$CopyA = '',
+    [string]$CopyB = '',
     [string]$WorkDir = (Get-Location).Path,
     [switch]$Json,
-    [switch]$VerifyRootHash
+    [switch]$VerifyRootHash,
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$RemainingArgs
 )
 
 Set-StrictMode -Version Latest
@@ -36,9 +41,11 @@ $SeedMatrix = @(
     @{ File = 'unixnu-boot_a-gpuaddonsfw-2d185e7e-mali4.img';           Generation = 'R6-mali4';        Seed = '08449ACC'; Sha256Prefix = 'd24b5a4f'; Size = 67108864 }
     @{ File = 'unixnu-boot_a-stage0-gpuaddonsfw-2d185e7e-mali3-f0.img'; Generation = 'R6-mali3-stage0'; Seed = '08449ACC'; Sha256Prefix = 'febc2172'; Size = 67108864 }
     @{ File = 'unixnu-boot_a-stage0-gpuaddonsfw-2d185e7e-mali4-f0.img'; Generation = 'R6-mali4-stage0'; Seed = '08449ACC'; Sha256Prefix = '8c378c84'; Size = 67108864 }
-    @{ File = 'unixnu-boot_a-gpuaddon-9a6966a.img';                     Generation = 'R5';              Seed = '5A18D14E'; Sha256Prefix = 'd0263918'; Size = 67108864 }
-    @{ File = 'unixnu-boot_a-macos27-eea7872.img';                      Generation = 'eea7872';         Seed = '26F8DD16'; Sha256Prefix = 'abda673f'; Size = 67108864 }
-    @{ File = 'unixnu-boot_a-stage0-eea7872-f0.img';                    Generation = 'eea7872-stage0';  Seed = '26F8DD16'; Sha256Prefix = '711ea130'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-gpuaddon-9a6966a.img';                     Generation = 'R5';                       Seed = '5A18D14E'; Sha256Prefix = 'd0263918'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-stage0-gpuaddon-9a6966a-f0.img';           Generation = 'R5-stage0';                Seed = '5A18D14E'; Sha256Prefix = 'd9d4b6a7'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-macos27-eea7872.img';                      Generation = 'eea7872';                  Seed = '26F8DD16'; Sha256Prefix = 'abda673f'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-stage0-eea7872-f0.img';                    Generation = 'eea7872-stage0';           Seed = '26F8DD16'; Sha256Prefix = '711ea130'; Size = 67108864 }
+    @{ File = 'unixnu-boot_a-stage0-eea7872-f0-timeout15s.img';         Generation = 'eea7872-stage0-timeout15s'; Seed = '26F8DD16'; Sha256Prefix = 'eeb585c8'; Size = 67108864 }
     @{ File = 'unixnu-boot_a-macos27-4ca4836.img';                      Generation = '4ca4836';         Seed = '280F7198'; Sha256Prefix = '36737a93'; Size = 67108864 }
     @{ File = 'unixnu-boot_a-macos27-091.img';                          Generation = 'b3bc00f';         Seed = 'E808F424'; Sha256Prefix = '10a2961b'; Size = 67108864 }
 )
@@ -143,11 +150,14 @@ function Invoke-NativeReadOnly {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
+        $global:LASTEXITCODE = 0
         $raw = @(& $ToolPath @Arguments 2>&1)
-        $code = $LASTEXITCODE
+        $code = $global:LASTEXITCODE
         $lines = New-Object System.Collections.ArrayList
         foreach ($item in $raw) {
-            [void]$lines.Add($item.ToString())
+            if ($null -ne $item) {
+                [void]$lines.Add($item.ToString())
+            }
         }
         return [pscustomobject]@{
             exitCode = $code
@@ -161,6 +171,18 @@ function Invoke-NativeReadOnly {
     } finally {
         $ErrorActionPreference = $prevEap
     }
+}
+
+function Find-CandidateFile {
+    param([string[]]$Directories, [string]$FileName)
+    foreach ($dir in $Directories) {
+        if ([string]::IsNullOrEmpty($dir)) { continue }
+        $p = Join-Path $dir $FileName
+        if (Test-Path -LiteralPath $p -PathType Leaf) {
+            return $p
+        }
+    }
+    return $null
 }
 
 function Test-HostEnvironment {
@@ -232,7 +254,7 @@ function Test-ConnectedDevices {
             $devices = New-Object System.Collections.ArrayList
             foreach ($line in $res.lines) {
                 $trimmed = $line.Trim()
-                if ($trimmed -eq '' -or $trimmed -like 'List of devices*' -or $trimmed -like '\**') { continue }
+                if ($trimmed -eq '' -or $trimmed -like 'List of devices*' -or $trimmed.StartsWith('*')) { continue }
                 if ($trimmed -match '^(\S+)\s+(device|unauthorized|offline|recovery|sideload|bootloader)$') {
                     [void]$devices.Add([pscustomobject]@{ Serial = $Matches[1]; State = $Matches[2] })
                 }
@@ -262,7 +284,7 @@ function Test-ConnectedDevices {
             foreach ($line in $res.lines) {
                 $trimmed = $line.Trim()
                 if ($trimmed -eq '') { continue }
-                if ($trimmed -match '^(\S+)\s+(\S+)$') {
+                if ($trimmed -match '^(\S+)\s+(fastboot|fastbootd|recovery|sideload)$') {
                     [void]$fbDevices.Add([pscustomobject]@{ Serial = $Matches[1]; State = $Matches[2] })
                 }
             }
@@ -297,24 +319,32 @@ function Invoke-CheckOnly {
         return $state
     }
 
-    # Check stock 091 rollback boot_a
-    $stockBoot = Join-Path $BaseDir 'boot_a_stock_16020091.bin'
-    if (Test-Path -LiteralPath $stockBoot -PathType Leaf) {
-        $h = (Get-FileHash -LiteralPath $stockBoot -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($h.StartsWith('d791c0d8')) {
-            Add-Check -State $state -Level 'PASS' -Code 'STOCK_BOOT_091' -Message ("Stock 091 rollback boot_a verified ({0}...)" -f $h.Substring(0, 12))
+    $imageDirs = @($BaseDir, (Join-Path $BaseDir 'images'))
+    $stockDirs = @($BaseDir, (Join-Path $BaseDir 'backup\stock-091'))
+
+    # Check stock 091 rollback boot_a (supports both flat WorkDir and WorkDir\backup\stock-091)
+    $stockBoot = Find-CandidateFile -Directories $stockDirs -FileName 'boot_a_stock_16020091.bin'
+    if ($null -ne $stockBoot) {
+        $stockLen = (Get-Item -LiteralPath $stockBoot).Length
+        if ($stockLen -ne 67108864) {
+            Add-Check -State $state -Level 'FAIL' -Code 'STOCK_BOOT_091' -Message ("Stock 091 rollback boot_a size {0} != expected 64 MiB (67108864): {1}" -f $stockLen, $stockBoot)
         } else {
-            Add-Check -State $state -Level 'FAIL' -Code 'STOCK_BOOT_091' -Message ("Stock 091 rollback boot_a sha256 mismatch: {0}" -f $h)
+            $h = (Get-FileHash -LiteralPath $stockBoot -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($h.StartsWith('d791c0d8')) {
+                Add-Check -State $state -Level 'PASS' -Code 'STOCK_BOOT_091' -Message ("Stock 091 rollback boot_a verified ({0}...) at {1}" -f $h.Substring(0, 12), $stockBoot)
+            } else {
+                Add-Check -State $state -Level 'FAIL' -Code 'STOCK_BOOT_091' -Message ("Stock 091 rollback boot_a sha256 mismatch: {0} ({1})" -f $h, $stockBoot)
+            }
         }
     } else {
-        Add-Check -State $state -Level 'WARN' -Code 'STOCK_BOOT_091' -Message 'Stock 091 rollback boot_a (boot_a_stock_16020091.bin) not found in WorkDir.'
+        Add-Check -State $state -Level 'WARN' -Code 'STOCK_BOOT_091' -Message 'Stock 091 rollback boot_a (boot_a_stock_16020091.bin) not found in WorkDir or WorkDir\backup\stock-091.'
     }
 
-    # Check boot_a images and print seed pairing
+    # Check boot_a images and print seed pairing (supports both flat WorkDir and WorkDir\images)
     $foundBoot = 0
     foreach ($item in $SeedMatrix) {
-        $p = Join-Path $BaseDir $item.File
-        if (Test-Path -LiteralPath $p -PathType Leaf) {
+        $p = Find-CandidateFile -Directories $imageDirs -FileName $item.File
+        if ($null -ne $p) {
             $foundBoot++
             $len = (Get-Item -LiteralPath $p).Length
             $h = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -328,13 +358,13 @@ function Invoke-CheckOnly {
         }
     }
     if ($foundBoot -eq 0) {
-        Add-Check -State $state -Level 'WARN' -Code 'BOOT_A_IMAGE' -Message 'No finalized 64 MiB boot_a images found in WorkDir.'
+        Add-Check -State $state -Level 'WARN' -Code 'BOOT_A_IMAGE' -Message 'No finalized 64 MiB boot_a images found in WorkDir or WorkDir\images.'
     }
 
-    # Check root images
+    # Check root images (supports both flat WorkDir and WorkDir\images)
     foreach ($root in $RootImages) {
-        $p = Join-Path $BaseDir $root.File
-        if (Test-Path -LiteralPath $p -PathType Leaf) {
+        $p = Find-CandidateFile -Directories $imageDirs -FileName $root.File
+        if ($null -ne $p) {
             $len = (Get-Item -LiteralPath $p).Length
             if ($len -eq $root.Size) {
                 Add-Check -State $state -Level 'PASS' -Code 'ROOT_IMAGE_SIZE' -Message ("{0}: size verified ({1} bytes)." -f $root.File, $len)
@@ -352,11 +382,12 @@ function Invoke-CheckOnly {
             }
 
             if ($root.Sidecar -ne '') {
-                $sc = Join-Path $BaseDir $root.Sidecar
+                $rootParent = Split-Path -Path $p -Parent
+                $sc = Join-Path $rootParent $root.Sidecar
                 if (Test-Path -LiteralPath $sc -PathType Leaf) {
-                    Add-Check -State $state -Level 'PASS' -Code 'ROOT_SIDECAR' -Message ("Sidecar report present: {0}" -f $root.Sidecar)
+                    Add-Check -State $state -Level 'PASS' -Code 'ROOT_SIDECAR' -Message ("Sidecar report present: {0}" -f $sc)
                 } else {
-                    Add-Check -State $state -Level 'FAIL' -Code 'ROOT_SIDECAR' -Message ("Missing required sidecar report: {0}" -f $root.Sidecar)
+                    Add-Check -State $state -Level 'FAIL' -Code 'ROOT_SIDECAR' -Message ("Missing required sidecar report beside root image: {0}" -f $sc)
                 }
             }
         }
@@ -366,11 +397,12 @@ function Invoke-CheckOnly {
     $adbPath = ''
     $fastbootPath = ''
     foreach ($tool in @('adb', 'fastboot')) {
-        $cmd = Get-Command $tool -ErrorAction SilentlyContinue
-        if ($null -ne $cmd) {
-            Add-Check -State $state -Level 'PASS' -Code ('TOOL_' + $tool.ToUpperInvariant()) -Message ("Tool available: {0} ({1})" -f $tool, $cmd.Source)
-            if ($tool -eq 'adb') { $adbPath = $cmd.Source }
-            if ($tool -eq 'fastboot') { $fastbootPath = $cmd.Source }
+        $cmds = @(Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)
+        if ($cmds.Count -gt 0 -and -not [string]::IsNullOrEmpty($cmds[0].Source)) {
+            $toolSource = $cmds[0].Source
+            Add-Check -State $state -Level 'PASS' -Code ('TOOL_' + $tool.ToUpperInvariant()) -Message ("Tool available: {0} ({1})" -f $tool, $toolSource)
+            if ($tool -eq 'adb') { $adbPath = $toolSource }
+            if ($tool -eq 'fastboot') { $fastbootPath = $toolSource }
         } else {
             Add-Check -State $state -Level 'WARN' -Code ('TOOL_' + $tool.ToUpperInvariant()) -Message ("Tool not in PATH: {0}" -f $tool)
         }
@@ -424,8 +456,8 @@ function Invoke-VerifyBackup {
         return 2
     }
 
-    $rootA = (Resolve-Path -LiteralPath $DirA).Path.TrimEnd('\')
-    $rootB = (Resolve-Path -LiteralPath $DirB).Path.TrimEnd('\')
+    $rootA = (Get-Item -LiteralPath $DirA).FullName.TrimEnd('\')
+    $rootB = (Get-Item -LiteralPath $DirB).FullName.TrimEnd('\')
 
     if ($rootA.Equals($rootB, [StringComparison]::OrdinalIgnoreCase)) {
         Add-Check -State $state -Level 'FAIL' -Code 'BACKUP_SAME_DIR' -Message 'Copy A and Copy B resolve to the same directory. Two independent backup copies are required.'
@@ -499,11 +531,11 @@ function Invoke-VerifyBackup {
 }
 
 # Validate mutually exclusive actions
-$hasVerify = ($null -ne $VerifyBackup -and $VerifyBackup.Count -gt 0)
+$extraArgs = if ($null -ne $RemainingArgs) { @($RemainingArgs) } else { @() }
 $actionCount = 0
 if ($CheckOnly) { $actionCount++ }
 if ($Agent) { $actionCount++ }
-if ($hasVerify) { $actionCount++ }
+if ($VerifyBackup) { $actionCount++ }
 
 if ($actionCount -gt 1) {
     $errState = New-ReportState -Mode 'InvalidArgs' -TargetPath $WorkDir
@@ -512,14 +544,29 @@ if ($actionCount -gt 1) {
     exit 2
 }
 
-if ($hasVerify) {
-    if ($VerifyBackup.Count -ne 2) {
+if ($VerifyBackup) {
+    $dirA = ''
+    $dirB = ''
+    if ($CopyA -ne '' -and $CopyB -ne '' -and $extraArgs.Count -eq 0) {
+        $dirA = $CopyA
+        $dirB = $CopyB
+    } elseif ($CopyA -eq '' -and $CopyB -eq '' -and $extraArgs.Count -eq 2) {
+        $dirA = $extraArgs[0]
+        $dirB = $extraArgs[1]
+    } else {
         $errState = New-ReportState -Mode 'VerifyBackup' -TargetPath $WorkDir
-        Add-Check -State $errState -Level 'FAIL' -Code 'INVALID_ARGS' -Message 'Usage: -VerifyBackup <DirA> <DirB>'
+        Add-Check -State $errState -Level 'FAIL' -Code 'INVALID_ARGS' -Message 'Usage: -VerifyBackup <DirA> <DirB> or -VerifyBackup -CopyA <DirA> -CopyB <DirB>'
         Write-ReportOutput -State $errState -ExitCode 2
         exit 2
     }
-    exit (Invoke-VerifyBackup -DirA $VerifyBackup[0] -DirB $VerifyBackup[1])
+    exit (Invoke-VerifyBackup -DirA $dirA -DirB $dirB)
+}
+
+if ($CopyA -ne '' -or $CopyB -ne '' -or $extraArgs.Count -gt 0) {
+    $errState = New-ReportState -Mode 'InvalidArgs' -TargetPath $WorkDir
+    Add-Check -State $errState -Level 'FAIL' -Code 'INVALID_ARGS' -Message 'Unexpected positional or backup arguments without -VerifyBackup.'
+    Write-ReportOutput -State $errState -ExitCode 2
+    exit 2
 }
 
 if ($Agent) {

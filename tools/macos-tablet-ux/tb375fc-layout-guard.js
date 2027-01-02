@@ -3,7 +3,7 @@
 // Standalone 15-second display layout rollback guard for Lenovo TB375FC (macOS 27.3 arm64).
 //
 // Build on macOS (zero Xcode):
-//   osacompile -l JavaScript -s -o TB375FC-LayoutGuard.app tb375fc-layout-guard.js
+//   osacompile -l JavaScript -o TB375FC-LayoutGuard.app tb375fc-layout-guard.js
 //
 // Usage (via osascript or compiled app):
 //   osascript -l JavaScript tb375fc-layout-guard.js \
@@ -31,14 +31,14 @@ ObjC.import('stdlib');
 // Dynamically bind CoreGraphics & SkyLight display configuration APIs
 (function bindDisplayAPIs() {
   const bindings = [
-    ['CGBeginDisplayConfiguration', ['int', ['void**']]],
-    ['CGCancelDisplayConfiguration', ['int', ['void*']]],
-    ['CGCompleteDisplayConfiguration', ['int', ['void*', 'uint32']]],
-    ['CGConfigureDisplayOrigin', ['int', ['void*', 'uint32', 'int', 'int']]],
+    ['CGBeginDisplayConfiguration', ['int', ['void **']]],
+    ['CGCancelDisplayConfiguration', ['int', ['void *']]],
+    ['CGCompleteDisplayConfiguration', ['int', ['void *', 'unsigned int']]],
+    ['CGConfigureDisplayOrigin', ['int', ['void *', 'unsigned int', 'int', 'int']]],
     ['CGRestorePermanentDisplayConfiguration', ['void', []]],
-    ['CGDisplayIsActive', ['bool', ['uint32']]],
-    ['CGDisplayModelNumber', ['uint32', ['uint32']]],
-    ['CGDisplayPixelsWide', ['uint64', ['uint32']]],
+    ['CGDisplayIsActive', ['bool', ['unsigned int']]],
+    ['CGDisplayModelNumber', ['unsigned int', ['unsigned int']]],
+    ['CGDisplayPixelsWide', ['unsigned long', ['unsigned int']]],
     ['CGSConfigureDisplayEnabled', ['int', ['void *', 'unsigned int', 'bool']]],
     ['CGSConfigureDisplayMode', ['int', ['void *', 'unsigned int', 'int']]],
   ];
@@ -246,8 +246,27 @@ function rollbackTwoStage(panelID, displayID, snapshot) {
 // Main Guard Loop
 // ---------------------------------------------------------------------------
 
+function resolveArgs(argv) {
+  if (Array.isArray(argv) && argv.length > 0) {
+    return argv;
+  }
+  const procArgs = [];
+  try {
+    const nsArgs = $.NSProcessInfo.processInfo.arguments;
+    if (nsArgs && (typeof nsArgs.isNil !== 'function' || !nsArgs.isNil())) {
+      const count = nsArgs.count;
+      for (let i = 1; i < count; i++) {
+        const arg = String(ObjC.unwrap(nsArgs.objectAtIndex(i)));
+        if (arg.indexOf('-psn_') === 0) continue;
+        procArgs.push(arg);
+      }
+    }
+  } catch (e) {}
+  return procArgs;
+}
+
 function run(argv) {
-  const opts = parseArgs(argv);
+  const opts = parseArgs(resolveArgs(argv));
   if (!opts.panelID || !opts.token) {
     return JSON.stringify({
       status: 'error',

@@ -3,7 +3,7 @@
 // Native macOS 27.3 (arm64) top-left window close safety guard for Lenovo TB375FC.
 //
 // Build on macOS (zero Xcode):
-//   osacompile -l JavaScript -s -o TB375FC-WindowGuard.app tb375fc-window-guard.js
+//   osacompile -l JavaScript -o TB375FC-WindowGuard.app tb375fc-window-guard.js
 //
 // Capabilities:
 //   - Frontmost PID + AXFocusedWindow verification (CFEqual + AXStandardWindow + non-modal/non-minimized)
@@ -21,7 +21,8 @@ ObjC.import('CoreGraphics');
 ObjC.import('ApplicationServices');
 ObjC.import('stdlib');
 
-// Bind Accessibility & CoreGraphics C functions
+// Bind Accessibility & CoreGraphics C functions not covered by default BridgeSupport
+// (CGEventCreateMouseEvent, CGEventSetIntegerValueField, CGEventPost use native CoreGraphics BridgeSupport)
 (function bindNativeAPIs() {
   const bindings = [
     ['AXIsProcessTrusted', ['bool', []]],
@@ -35,9 +36,6 @@ ObjC.import('stdlib');
     ['AXUIElementCopyElementAtPosition', ['int', ['id', 'float', 'float', 'id *']]],
     ['CFEqual', ['bool', ['id', 'id']]],
     ['CGSessionCopyCurrentDictionary', ['id', []]],
-    ['CGEventCreateMouseEvent', ['id', ['id', 'uint32', 'CGPoint', 'uint32']]],
-    ['CGEventSetIntegerValueField', ['void', ['id', 'uint32', 'int64']]],
-    ['CGEventPost', ['void', ['uint32', 'id']]],
   ];
   bindings.forEach(function (entry) {
     try {
@@ -129,10 +127,14 @@ function classifyErrorCode(code) {
 // Session / App / AX Helpers
 // ---------------------------------------------------------------------------
 
+function isObjCNil(v) {
+  return !v || (typeof v.isNil === 'function' && v.isNil());
+}
+
 function isSessionLocked() {
   try {
     const dict = $.CGSessionCopyCurrentDictionary();
-    if (!dict || dict.isNil()) return false;
+    if (isObjCNil(dict)) return false;
     const obj = ObjC.deepUnwrap(dict);
     if (!obj) return false;
     return (
@@ -148,17 +150,18 @@ function isSessionLocked() {
 
 function getFrontmostAppInfo() {
   const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-  if (!app || app.isNil()) {
+  if (isObjCNil(app)) {
     return null;
   }
-  const bundleId = app.bundleIdentifier ? ObjC.unwrap(app.bundleIdentifier) : '';
+  const rawBundleId = app.bundleIdentifier;
+  const bundleId = !isObjCNil(rawBundleId) ? ObjC.unwrap(rawBundleId) : '';
   let shortVersion = '';
   try {
-    if (app.bundleURL && !app.bundleURL.isNil()) {
+    if (!isObjCNil(app.bundleURL)) {
       const bundle = $.NSBundle.bundleWithURL(app.bundleURL);
-      if (bundle && !bundle.isNil()) {
+      if (!isObjCNil(bundle)) {
         const ver = bundle.objectForInfoDictionaryKey('CFBundleShortVersionString');
-        if (ver && !ver.isNil()) {
+        if (!isObjCNil(ver)) {
           shortVersion = ObjC.unwrap(ver);
         }
       }
@@ -171,14 +174,14 @@ function getFrontmostAppInfo() {
     bundleId: bundleId,
     shortVersion: shortVersion,
     activationPolicy: app.activationPolicy,
-    terminated: app.terminated,
+    terminated: app.isTerminated,
   };
 }
 
 function axCopyAttr(elem, attrName) {
   const outRef = Ref();
   const code = $.AXUIElementCopyAttributeValue(elem, $(attrName), outRef);
-  if (code !== ERR.OK) {
+  if (code !== ERR.OK || isObjCNil(outRef[0])) {
     return { code: code, value: null };
   }
   return { code: ERR.OK, value: outRef[0] };
@@ -241,7 +244,7 @@ function axGetWindowFrame(winElem) {
 }
 
 function isSameElement(elemA, elemB) {
-  if (!elemA || !elemB) return false;
+  if (isObjCNil(elemA) || isObjCNil(elemB)) return false;
   try {
     return Boolean($.CFEqual(elemA, elemB));
   } catch (e) {
@@ -362,7 +365,7 @@ function tryCloseSteamMainWindow(capturedPid, capturedWin) {
   $.AXUIElementSetMessagingTimeout(sysWide, GUARD_CFG.AX_TIMEOUT_SEC);
   const hitRef = Ref();
   const hitCode = $.AXUIElementCopyElementAtPosition(sysWide, clickX, clickY, hitRef);
-  if (hitCode !== ERR.OK || !hitRef[0]) {
+  if (hitCode !== ERR.OK || isObjCNil(hitRef[0])) {
     return { status: 'aborted', reason: 'steam_hittest_failed', axCode: hitCode };
   }
 
@@ -535,7 +538,7 @@ function executeSafeCloseFrontmost() {
     // Iron rule: DO NOT retry AXPress on -25204 / -25202!
     // Check if app terminated; if not, wait 0.45s and inspect AXWindows via CFEqual.
     const appNow = $.NSRunningApplication.runningApplicationWithProcessIdentifier(capturedPid);
-    if (!appNow || appNow.isNil() || appNow.terminated) {
+    if (isObjCNil(appNow) || appNow.isTerminated) {
       return { status: 'closed_app_terminated', pid: capturedPid, classification: cls };
     }
     $.NSThread.sleepForTimeInterval(GUARD_CFG.POST_CLOSE_VERIFY_SEC);
@@ -558,8 +561,27 @@ function executeSafeCloseFrontmost() {
 // Entry Point (supports CLI args or direct app invocation)
 // ---------------------------------------------------------------------------
 
+function resolveArgs(argv) {
+  if (Array.isArray(argv) && argv.length > 0) {
+    return argv;
+  }
+  const procArgs = [];
+  try {
+    const nsArgs = $.NSProcessInfo.processInfo.arguments;
+    if (!isObjCNil(nsArgs)) {
+      const count = nsArgs.count;
+      for (let i = 1; i < count; i++) {
+        const arg = String(ObjC.unwrap(nsArgs.objectAtIndex(i)));
+        if (arg.indexOf('-psn_') === 0) continue;
+        procArgs.push(arg);
+      }
+    }
+  } catch (e) {}
+  return procArgs;
+}
+
 function run(argv) {
-  const args = Array.isArray(argv) ? argv : [];
+  const args = resolveArgs(argv);
   if (args.length > 0 && args[0] === '--classify-error' && args.length >= 2) {
     const code = parseInt(args[1], 10);
     return JSON.stringify(classifyErrorCode(code));

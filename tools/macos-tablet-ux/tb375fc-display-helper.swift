@@ -58,6 +58,11 @@ private struct CGSModeInfo {
     var isHiDPI: Bool { scaleBits == 0x40000000 }
 }
 
+private func readUInt16LE(_ buf: [UInt8], offset: Int) -> UInt16 {
+    return UInt16(buf[offset])
+        | (UInt16(buf[offset + 1]) << 8)
+}
+
 private func readUInt32LE(_ buf: [UInt8], offset: Int) -> UInt32 {
     return UInt32(buf[offset])
         | (UInt32(buf[offset + 1]) << 8)
@@ -76,12 +81,17 @@ private func enumerateCGSModes(bridge: CGSBridge, displayID: CGDirectDisplayID) 
             return bridge.getModeDesc(displayID, idx, base, 212)
         }
         if rc != 0 { continue }
+        // Refresh rate offset compatibility:
+        // - macOS 27.3 (26C62, verified via Display.js): uint32 at offset 36
+        // - Legacy macOS: uint16 at offset 190 (used as fallback when offset 36 is 0)
+        let primaryHz = readUInt32LE(raw, offset: 36)
+        let refreshHz = primaryHz != 0 ? primaryHz : UInt32(readUInt16LE(raw, offset: 190))
         let info = CGSModeInfo(
             modeID: Int32(bitPattern: readUInt32LE(raw, offset: 0)),
             flags: readUInt32LE(raw, offset: 4),
             width: readUInt32LE(raw, offset: 8),
             height: readUInt32LE(raw, offset: 12),
-            refreshHz: readUInt32LE(raw, offset: 36),
+            refreshHz: refreshHz,
             scaleBits: readUInt32LE(raw, offset: 208)
         )
         result.append(info)
@@ -111,6 +121,31 @@ private func applyModeTransaction(bridge: CGSBridge, displayID: CGDirectDisplayI
         return false
     }
     return CGCompleteDisplayConfiguration(config, scope) == .success
+}
+
+// MARK: - Signal Guardrail for Confirmation Countdown
+
+private var gInterruptedSignal: Int32 = 0
+
+private func handleInterruptSignal(_ sig: Int32) {
+    gInterruptedSignal = sig
+}
+
+private func installRollbackSignalHandlers() {
+    gInterruptedSignal = 0
+    var sa = sigaction()
+    sa.__sigaction_u.__sa_handler = handleInterruptSignal
+    sigemptyset(&sa.sa_mask)
+    sa.sa_flags = 0  // Omit SA_RESTART so poll() wakes immediately on EINTR
+    sigaction(SIGINT, &sa, nil)
+    sigaction(SIGTERM, &sa, nil)
+    sigaction(SIGHUP, &sa, nil)
+}
+
+private func restoreDefaultSignalHandlers() {
+    signal(SIGINT, SIG_DFL)
+    signal(SIGTERM, SIG_DFL)
+    signal(SIGHUP, SIG_DFL)
 }
 
 // MARK: - Commands
@@ -176,12 +211,14 @@ private func cmdSetHiDPI(bridge: CGSBridge, targetW: UInt32, targetH: UInt32, ti
     }
 
     print("[INFO] Switching display \(panel) from mode \(origModeID) to \(target.modeID) (\(targetW)x\(targetH) @ 2x)...")
+    installRollbackSignalHandlers()
     guard applyModeTransaction(bridge: bridge, displayID: panel, modeID: target.modeID, scope: .forSession) else {
+        restoreDefaultSignalHandlers()
         fputs("[FAIL] Failed to apply target HiDPI mode.\n", stderr)
         exit(1)
     }
 
-    // 15-second confirmation guardrail (auto-rollback on timeout or EOF)
+    // 15-second confirmation guardrail (auto-rollback on timeout, EOF, or SIGINT/SIGTERM/SIGHUP)
     print("[CONFIRM] Type 'yes' within \(timeoutSec)s to keep \(targetW)x\(targetH), otherwise auto-rollback:")
     fflush(stdout)
 
@@ -189,22 +226,29 @@ private func cmdSetHiDPI(bridge: CGSBridge, targetW: UInt32, targetH: UInt32, ti
     let fd = STDIN_FILENO
     var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
     let ready = poll(&pfd, 1, Int32(timeoutSec * 1000))
-    if ready > 0, (pfd.revents & Int16(POLLIN)) != 0, let line = readLine() {
+    if gInterruptedSignal == 0, ready > 0, (pfd.revents & Int16(POLLIN)) != 0, let line = readLine() {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if trimmed == "yes" || trimmed == "y" {
+        if gInterruptedSignal == 0 && (trimmed == "yes" || trimmed == "y") {
             confirmed = true
         }
     }
 
-    if confirmed {
+    let sig = gInterruptedSignal
+    restoreDefaultSignalHandlers()
+
+    if confirmed && sig == 0 {
         _ = applyModeTransaction(bridge: bridge, displayID: panel, modeID: target.modeID, scope: .permanently)
         print("[PASS] Confirmed and persisted \(targetW)x\(targetH) HiDPI mode.")
         exit(0)
     } else {
-        print("[ROLLBACK] Not confirmed within \(timeoutSec)s. Restoring mode \(origModeID)...")
+        if sig != 0 {
+            print("\n[ROLLBACK] Interrupted by signal \(sig). Restoring mode \(origModeID)...")
+        } else {
+            print("[ROLLBACK] Not confirmed within \(timeoutSec)s. Restoring mode \(origModeID)...")
+        }
         if applyModeTransaction(bridge: bridge, displayID: panel, modeID: origModeID, scope: .forSession) {
             print("[PASS] Rolled back to original mode \(origModeID).")
-            exit(2)
+            exit(sig != 0 ? 128 + sig : 2)
         } else {
             fputs("[FAIL] Rollback failed for mode \(origModeID)!\n", stderr)
             exit(3)

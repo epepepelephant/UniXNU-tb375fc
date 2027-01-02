@@ -32,25 +32,37 @@ extern "C" {
 #define STAGE0_RLE_MAX_PALETTE 256u
 
 /* Physical key bitmask (active-high logical representation after HAL read) */
+#ifndef STAGE0_KEY_NONE
 #define STAGE0_KEY_NONE     0x00u
+#endif
+#ifndef STAGE0_KEY_VOL_UP
 #define STAGE0_KEY_VOL_UP   (1u << 0)
+#endif
+#ifndef STAGE0_KEY_VOL_DOWN
 #define STAGE0_KEY_VOL_DOWN (1u << 1)
+#endif
+#ifndef STAGE0_KEY_POWER
 #define STAGE0_KEY_POWER    (1u << 2)
+#endif
+#ifndef STAGE0_KEY_ALL_MASK
 #define STAGE0_KEY_ALL_MASK (STAGE0_KEY_VOL_UP | STAGE0_KEY_VOL_DOWN | STAGE0_KEY_POWER)
+#endif
 
-typedef enum stage0_target {
-    STAGE0_TARGET_ANDROID = 0,
-    STAGE0_TARGET_MACOS = 1,
-    STAGE0_TARGET_RECOVERY = 2,
-    STAGE0_TARGET_BOOTLOADER = 3
+typedef enum stage0_picker_target {
+    STAGE0_PICKER_TARGET_ANDROID = 0,
+    STAGE0_PICKER_TARGET_MACOS = 1,
+    STAGE0_PICKER_TARGET_FASTBOOT = 2,
+    STAGE0_PICKER_TARGET_RECOVERY = 3,
+    STAGE0_PICKER_TARGET_BOOTLOADER = 4
 } stage0_target_t;
 
 typedef enum stage0_action {
     STAGE0_ACTION_NONE = 0,
     STAGE0_ACTION_BOOT_ANDROID = 1,
     STAGE0_ACTION_BOOT_MACOS = 2,
-    STAGE0_ACTION_BOOT_RECOVERY = 3,
-    STAGE0_ACTION_BOOT_BOOTLOADER = 4
+    STAGE0_ACTION_BOOT_FASTBOOT = 3,
+    STAGE0_ACTION_BOOT_RECOVERY = 4,
+    STAGE0_ACTION_BOOT_BOOTLOADER = 5
 } stage0_action_t;
 
 typedef enum stage0_state {
@@ -214,7 +226,7 @@ typedef struct stage0_picker {
     stage0_touch_init_state_t touch_init_state;
     uint32_t touch_probe_attempts;
     uint32_t touch_reinit_elapsed_ms;
-    uint32_t touch_reinit_next_probe_ms;
+    uint64_t touch_reinit_next_probe_ms;
 
     /* Touch press-hold-release & sticky-contact guard state */
     bool touch_seen_sample;
@@ -313,6 +325,7 @@ stage0_rle_status_t stage0_rle_blit_tile(const stage0_rle_tile_t *tile,
                                          uint32_t *dst_fb,
                                          uint32_t fb_width,
                                          uint32_t fb_height,
+                                         uint32_t fb_stride_pixels,
                                          uint32_t dst_x,
                                          uint32_t dst_y,
                                          bool transparent_index0);

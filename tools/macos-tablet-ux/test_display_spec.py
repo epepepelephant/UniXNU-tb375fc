@@ -10,14 +10,20 @@ SWIFT_PATH = BASE_DIR / "tb375fc-display-helper.swift"
 
 
 def parse_cgs_mode_212(raw: bytes) -> dict:
-    """Reference parser matching the 212-byte CGS display mode descriptor layout."""
+    """Reference parser matching the 212-byte CGS display mode descriptor layout.
+
+    Refresh rate compatibility:
+      - macOS 27.3 (26C62, Display.js): uint32 at offset 36
+      - Legacy macOS fallback: uint16 at offset 190 when offset 36 is 0
+    """
     if len(raw) != 212:
         raise ValueError("Descriptor must be exactly 212 bytes")
     mode_id = struct.unpack_from("<i", raw, 0)[0]
     flags = struct.unpack_from("<I", raw, 4)[0]
     width = struct.unpack_from("<I", raw, 8)[0]
     height = struct.unpack_from("<I", raw, 12)[0]
-    refresh_hz = struct.unpack_from("<I", raw, 36)[0]
+    primary_hz = struct.unpack_from("<I", raw, 36)[0]
+    refresh_hz = primary_hz if primary_hz != 0 else struct.unpack_from("<H", raw, 190)[0]
     scale_bits = struct.unpack_from("<I", raw, 208)[0]
     return {
         "mode_id": mode_id,
@@ -29,13 +35,24 @@ def parse_cgs_mode_212(raw: bytes) -> dict:
     }
 
 
-def make_cgs_mode_212(mode_id: int, flags: int, w: int, h: int, hz: int, hidpi: bool) -> bytes:
+def make_cgs_mode_212(
+    mode_id: int,
+    flags: int,
+    w: int,
+    h: int,
+    hz: int,
+    hidpi: bool,
+    legacy_hz_offset: bool = False,
+) -> bytes:
     buf = bytearray(212)
     struct.pack_into("<i", buf, 0, mode_id)
     struct.pack_into("<I", buf, 4, flags)
     struct.pack_into("<I", buf, 8, w)
     struct.pack_into("<I", buf, 12, h)
-    struct.pack_into("<I", buf, 36, hz)
+    if legacy_hz_offset:
+        struct.pack_into("<H", buf, 190, hz)
+    else:
+        struct.pack_into("<I", buf, 36, hz)
     struct.pack_into("<I", buf, 208, 0x40000000 if hidpi else 0x3F800000)
     return bytes(buf)
 
@@ -94,16 +111,40 @@ class TestDisplayHelperSpec(unittest.TestCase):
             "CGSConfigureDisplayEnabled",
             "cmdSetHiDPI",
             "cmdRestoreInternal",
+            "readUInt16LE",
+            "offset: 36",
+            "offset: 190",
+            "SIGINT",
+            "SIGTERM",
+            "SIGHUP",
         ]:
             self.assertIn(sym, src)
 
     def test_cgs_212_descriptor_parsing(self):
+        # macOS 27.3 (26C62) primary uint32 refresh rate at offset 36
         raw_2x = make_cgs_mode_212(42, 1, 1472, 920, 120, True)
         parsed = parse_cgs_mode_212(raw_2x)
         self.assertEqual(parsed["mode_id"], 42)
         self.assertTrue(parsed["usable"])
         self.assertTrue(parsed["hidpi"])
         self.assertEqual((parsed["width"], parsed["height"], parsed["refresh_hz"]), (1472, 920, 120))
+
+        # Legacy macOS fallback: offset 36 is 0, uint16 refresh rate at offset 190
+        raw_legacy = make_cgs_mode_212(44, 1, 1472, 920, 120, True, legacy_hz_offset=True)
+        parsed_legacy = parse_cgs_mode_212(raw_legacy)
+        self.assertEqual(parsed_legacy["mode_id"], 44)
+        self.assertTrue(parsed_legacy["usable"])
+        self.assertTrue(parsed_legacy["hidpi"])
+        self.assertEqual(
+            (parsed_legacy["width"], parsed_legacy["height"], parsed_legacy["refresh_hz"]),
+            (1472, 920, 120),
+        )
+
+        # Primary offset 36 takes precedence when both offset 36 and offset 190 are non-zero
+        buf_both = bytearray(make_cgs_mode_212(45, 1, 1472, 920, 120, True))
+        struct.pack_into("<H", buf_both, 190, 60)
+        parsed_both = parse_cgs_mode_212(bytes(buf_both))
+        self.assertEqual(parsed_both["refresh_hz"], 120)
 
         raw_1x = make_cgs_mode_212(43, 0, 2944, 1840, 60, False)
         parsed_1x = parse_cgs_mode_212(raw_1x)

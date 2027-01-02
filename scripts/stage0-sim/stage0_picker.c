@@ -7,29 +7,41 @@
 #include "stage0_picker.h"
 
 static void zero_bytes(void *dst, size_t len) {
-    uint8_t *p = (uint8_t *)dst;
+    volatile uint8_t *p = (volatile uint8_t *)dst;
     size_t i;
     for (i = 0u; i < len; ++i) {
         p[i] = 0u;
     }
 }
 
+static void copy_bytes(void *dst, const void *src, size_t len) {
+    volatile uint8_t *d = (volatile uint8_t *)dst;
+    const volatile uint8_t *s = (const volatile uint8_t *)src;
+    size_t i;
+    for (i = 0u; i < len; ++i) {
+        d[i] = s[i];
+    }
+}
+
 static bool target_is_valid(stage0_target_t target) {
-    return target == STAGE0_TARGET_ANDROID ||
-           target == STAGE0_TARGET_MACOS ||
-           target == STAGE0_TARGET_RECOVERY ||
-           target == STAGE0_TARGET_BOOTLOADER;
+    return target == STAGE0_PICKER_TARGET_ANDROID ||
+           target == STAGE0_PICKER_TARGET_MACOS ||
+           target == STAGE0_PICKER_TARGET_FASTBOOT ||
+           target == STAGE0_PICKER_TARGET_RECOVERY ||
+           target == STAGE0_PICKER_TARGET_BOOTLOADER;
 }
 
 static stage0_action_t target_to_action(stage0_target_t target) {
     switch (target) {
-    case STAGE0_TARGET_ANDROID:
+    case STAGE0_PICKER_TARGET_ANDROID:
         return STAGE0_ACTION_BOOT_ANDROID;
-    case STAGE0_TARGET_MACOS:
+    case STAGE0_PICKER_TARGET_MACOS:
         return STAGE0_ACTION_BOOT_MACOS;
-    case STAGE0_TARGET_RECOVERY:
+    case STAGE0_PICKER_TARGET_FASTBOOT:
+        return STAGE0_ACTION_BOOT_FASTBOOT;
+    case STAGE0_PICKER_TARGET_RECOVERY:
         return STAGE0_ACTION_BOOT_RECOVERY;
-    case STAGE0_TARGET_BOOTLOADER:
+    case STAGE0_PICKER_TARGET_BOOTLOADER:
         return STAGE0_ACTION_BOOT_BOOTLOADER;
     default:
         return STAGE0_ACTION_BOOT_ANDROID;
@@ -132,8 +144,7 @@ static void apply_touch_probe_outcome(stage0_picker_t *picker,
     }
 
     picker->touch_reinit_next_probe_ms =
-        saturating_add_u32(picker->touch_reinit_elapsed_ms,
-                           picker->config.touch.reinit_interval_ms);
+        picker->now_ms + (uint64_t)picker->config.touch.reinit_interval_ms;
 }
 
 static void service_touch_reinit(stage0_picker_t *picker, uint32_t delta_ms) {
@@ -158,8 +169,8 @@ static void service_touch_reinit(stage0_picker_t *picker, uint32_t delta_ms) {
         return;
     }
 
-    while (picker->touch_init_state == STAGE0_TOUCH_INIT_PROBING &&
-           picker->touch_reinit_elapsed_ms >= picker->touch_reinit_next_probe_ms) {
+    if (picker->touch_init_state == STAGE0_TOUCH_INIT_PROBING &&
+        picker->now_ms >= picker->touch_reinit_next_probe_ms) {
         bool ok = picker->callbacks.probe_touch(picker->callbacks.user_ctx,
                                                 picker->touch_probe_attempts);
         apply_touch_probe_outcome(picker, ok, true);
@@ -172,26 +183,26 @@ void stage0_picker_default_config(stage0_picker_config_t *cfg) {
     }
     zero_bytes(cfg, sizeof(*cfg));
 
-    cfg->default_target = STAGE0_TARGET_ANDROID;
+    cfg->default_target = STAGE0_PICKER_TARGET_ANDROID;
     cfg->timeout_ms = 5000u;
     cfg->watchdog_interval_ms = 1000u;
     cfg->debounce_ms = 50u;
     cfg->failback_timeout_ms = 3000u;
 
     cfg->item_count = 3u;
-    cfg->items[0].target = STAGE0_TARGET_ANDROID;
+    cfg->items[0].target = STAGE0_PICKER_TARGET_ANDROID;
     cfg->items[0].touch_rect.x = 200;
     cfg->items[0].touch_rect.y = 400;
     cfg->items[0].touch_rect.width = 1200;
     cfg->items[0].touch_rect.height = 180;
 
-    cfg->items[1].target = STAGE0_TARGET_MACOS;
+    cfg->items[1].target = STAGE0_PICKER_TARGET_MACOS;
     cfg->items[1].touch_rect.x = 200;
     cfg->items[1].touch_rect.y = 640;
     cfg->items[1].touch_rect.width = 1200;
     cfg->items[1].touch_rect.height = 180;
 
-    cfg->items[2].target = STAGE0_TARGET_BOOTLOADER;
+    cfg->items[2].target = STAGE0_PICKER_TARGET_BOOTLOADER;
     cfg->items[2].touch_rect.x = 200;
     cfg->items[2].touch_rect.y = 880;
     cfg->items[2].touch_rect.width = 1200;
@@ -244,7 +255,7 @@ bool stage0_picker_config_is_valid(const stage0_picker_config_t *cfg) {
         if (!target_is_valid(cfg->items[i].target)) {
             return false;
         }
-        if (cfg->items[i].target == STAGE0_TARGET_ANDROID) {
+        if (cfg->items[i].target == STAGE0_PICKER_TARGET_ANDROID) {
             has_android = true;
         }
         if (cfg->items[i].target == cfg->default_target) {
@@ -295,7 +306,7 @@ bool stage0_picker_init(stage0_picker_t *picker,
     zero_bytes(picker, sizeof(*picker));
     reset_touch_gesture_state(picker);
     if (callbacks != NULL) {
-        picker->callbacks = *callbacks;
+        copy_bytes(&picker->callbacks, callbacks, sizeof(picker->callbacks));
     }
 
     if (!stage0_picker_config_is_valid(cfg)) {
@@ -304,11 +315,11 @@ bool stage0_picker_init(stage0_picker_t *picker,
         picker->selected_index = 0u;
         picker->touch_init_state = STAGE0_TOUCH_INIT_DISABLED;
         emit_pet_watchdog(picker, 0u);
-        decide_target(picker, STAGE0_TARGET_ANDROID, STAGE0_REASON_CONFIG_INVALID);
+        decide_target(picker, STAGE0_PICKER_TARGET_ANDROID, STAGE0_REASON_CONFIG_INVALID);
         return false;
     }
 
-    picker->config = *cfg;
+    copy_bytes(&picker->config, cfg, sizeof(picker->config));
     (void)find_target_index(&picker->config, picker->config.default_target, &default_idx);
     picker->selected_index = default_idx;
 
@@ -346,7 +357,7 @@ static void apply_valid_key(stage0_picker_t *picker, uint32_t key_mask) {
         if (key_mask == STAGE0_KEY_POWER) {
             picker->failback_remaining_ms = 0u;
             decide_target(picker,
-                          STAGE0_TARGET_ANDROID,
+                          STAGE0_PICKER_TARGET_ANDROID,
                           STAGE0_REASON_FAILBACK_USER_CONFIRM);
         }
         return;
@@ -423,9 +434,8 @@ static void handle_key_state(stage0_picker_t *picker, uint32_t raw_key_mask) {
 
 static void service_watchdog(stage0_picker_t *picker) {
     uint32_t interval = picker->config.watchdog_interval_ms;
-    while ((picker->now_ms - picker->last_watchdog_ms) >= (uint64_t)interval) {
-        uint64_t next_pet_ms = picker->last_watchdog_ms + (uint64_t)interval;
-        emit_pet_watchdog(picker, next_pet_ms);
+    if ((picker->now_ms - picker->last_watchdog_ms) >= (uint64_t)interval) {
+        emit_pet_watchdog(picker, picker->now_ms);
     }
 }
 
@@ -478,7 +488,7 @@ static void handle_tick(stage0_picker_t *picker, uint32_t delta_ms) {
         if (delta_ms >= picker->failback_remaining_ms) {
             picker->failback_remaining_ms = 0u;
             decide_target(picker,
-                          STAGE0_TARGET_ANDROID,
+                          STAGE0_PICKER_TARGET_ANDROID,
                           STAGE0_REASON_FAILBACK_TIMEOUT);
         } else {
             uint32_t sec;
@@ -658,6 +668,13 @@ static void handle_load_failed(stage0_picker_t *picker, int32_t error_code) {
     picker->failback_remaining_ms = picker->config.failback_timeout_ms;
     picker->last_drawn_failback_sec = ms_to_display_sec(picker->failback_remaining_ms);
 
+    /* Clear stale key debounce state and latch if any key is currently held. */
+    picker->candidate_key_mask = STAGE0_KEY_NONE;
+    picker->candidate_stable_ms = 0u;
+    if (picker->current_key_mask != STAGE0_KEY_NONE) {
+        picker->key_latched = true;
+    }
+
     /* Ensure watchdog is fresh before entering failback wait screen. */
     emit_pet_watchdog(picker, picker->now_ms);
     emit_redraw(picker, STAGE0_REDRAW_FAILBACK_ENTERED);
@@ -776,7 +793,7 @@ stage0_state_t stage0_picker_get_state(const stage0_picker_t *picker) {
 
 stage0_target_t stage0_picker_get_selected_target(const stage0_picker_t *picker) {
     if (picker == NULL || picker->selected_index >= picker->config.item_count) {
-        return STAGE0_TARGET_ANDROID;
+        return STAGE0_PICKER_TARGET_ANDROID;
     }
     return picker->config.items[picker->selected_index].target;
 }
@@ -797,7 +814,7 @@ void stage0_picker_get_view_model(const stage0_picker_t *picker,
     zero_bytes(out_view, sizeof(*out_view));
     if (picker == NULL) {
         out_view->state = STAGE0_STATE_DECIDED;
-        out_view->selected_target = STAGE0_TARGET_ANDROID;
+        out_view->selected_target = STAGE0_PICKER_TARGET_ANDROID;
         out_view->touch_init_state = STAGE0_TOUCH_INIT_DISABLED;
         return;
     }
@@ -838,15 +855,10 @@ static stage0_rle_status_t rle_validate_tile_header(const stage0_rle_tile_t *til
     return STAGE0_RLE_OK;
 }
 
-static stage0_rle_status_t rle_decode_internal(const stage0_rle_tile_t *tile,
-                                               uint32_t *dst_origin,
-                                               uint32_t dst_stride_pixels,
-                                               bool transparent_index0) {
+static stage0_rle_status_t rle_validate_stream(const stage0_rle_tile_t *tile) {
     size_t pos = 0u;
     size_t total_pixels = (size_t)tile->width * (size_t)tile->height;
     size_t produced = 0u;
-    uint32_t x = 0u;
-    uint32_t y = 0u;
 
     while (produced < total_pixels) {
         uint8_t ctrl;
@@ -864,9 +876,6 @@ static stage0_rle_status_t rle_decode_internal(const stage0_rle_tile_t *tile,
 
         if ((ctrl & 0x80u) != 0u) {
             uint8_t idx;
-            uint32_t color;
-            size_t k;
-
             if (pos >= tile->stream_len) {
                 return STAGE0_RLE_ERR_TRUNCATED;
             }
@@ -874,7 +883,54 @@ static stage0_rle_status_t rle_decode_internal(const stage0_rle_tile_t *tile,
             if ((uint32_t)idx >= tile->palette_count) {
                 return STAGE0_RLE_ERR_BAD_PALETTE;
             }
-            color = tile->palette[idx];
+        } else {
+            size_t k;
+            if (count > tile->stream_len - pos) {
+                return STAGE0_RLE_ERR_TRUNCATED;
+            }
+            for (k = 0u; k < count; ++k) {
+                uint8_t idx = tile->stream[pos++];
+                if ((uint32_t)idx >= tile->palette_count) {
+                    return STAGE0_RLE_ERR_BAD_PALETTE;
+                }
+            }
+        }
+
+        produced += count;
+    }
+
+    if (pos != tile->stream_len) {
+        return STAGE0_RLE_ERR_OVERFLOW;
+    }
+
+    return STAGE0_RLE_OK;
+}
+
+static stage0_rle_status_t rle_decode_internal(const stage0_rle_tile_t *tile,
+                                               uint32_t *dst_origin,
+                                               uint32_t dst_stride_pixels,
+                                               bool transparent_index0) {
+    stage0_rle_status_t status;
+    size_t pos = 0u;
+    size_t total_pixels = (size_t)tile->width * (size_t)tile->height;
+    size_t produced = 0u;
+    uint32_t x = 0u;
+    uint32_t y = 0u;
+
+    /* Pre-validate entire stream with zero memory so corrupt payloads never dirty dst_origin. */
+    status = rle_validate_stream(tile);
+    if (status != STAGE0_RLE_OK) {
+        return status;
+    }
+
+    while (produced < total_pixels) {
+        uint8_t ctrl = tile->stream[pos++];
+        size_t count = (size_t)(ctrl & 0x7Fu) + 1u;
+
+        if ((ctrl & 0x80u) != 0u) {
+            uint8_t idx = tile->stream[pos++];
+            uint32_t color = tile->palette[idx];
+            size_t k;
 
             for (k = 0u; k < count; ++k) {
                 if (!transparent_index0 || idx != 0u) {
@@ -889,14 +945,8 @@ static stage0_rle_status_t rle_decode_internal(const stage0_rle_tile_t *tile,
         } else {
             size_t k;
 
-            if (count > tile->stream_len - pos) {
-                return STAGE0_RLE_ERR_TRUNCATED;
-            }
             for (k = 0u; k < count; ++k) {
                 uint8_t idx = tile->stream[pos++];
-                if ((uint32_t)idx >= tile->palette_count) {
-                    return STAGE0_RLE_ERR_BAD_PALETTE;
-                }
                 if (!transparent_index0 || idx != 0u) {
                     dst_origin[(size_t)y * (size_t)dst_stride_pixels + (size_t)x] =
                         tile->palette[idx];
@@ -910,11 +960,6 @@ static stage0_rle_status_t rle_decode_internal(const stage0_rle_tile_t *tile,
         }
 
         produced += count;
-    }
-
-    /* Reject trailing garbage bytes so malformed payloads never pass silently. */
-    if (pos != tile->stream_len) {
-        return STAGE0_RLE_ERR_OVERFLOW;
     }
 
     return STAGE0_RLE_OK;
@@ -952,13 +997,17 @@ stage0_rle_status_t stage0_rle_blit_tile(const stage0_rle_tile_t *tile,
                                          uint32_t *dst_fb,
                                          uint32_t fb_width,
                                          uint32_t fb_height,
+                                         uint32_t fb_stride_pixels,
                                          uint32_t dst_x,
                                          uint32_t dst_y,
                                          bool transparent_index0) {
     stage0_rle_status_t status;
+    uint64_t end_y64;
+    uint64_t stride64;
+    uint64_t origin_off64;
     size_t origin_offset;
 
-    if (dst_fb == NULL || fb_width == 0u || fb_height == 0u) {
+    if (dst_fb == NULL || fb_width == 0u || fb_height == 0u || fb_stride_pixels < fb_width) {
         return STAGE0_RLE_ERR_INVALID_ARG;
     }
     status = rle_validate_tile_header(tile);
@@ -970,6 +1019,16 @@ stage0_rle_status_t stage0_rle_blit_tile(const stage0_rle_tile_t *tile,
         return STAGE0_RLE_ERR_OUT_OF_BOUNDS;
     }
 
-    origin_offset = (size_t)dst_y * (size_t)fb_width + (size_t)dst_x;
-    return rle_decode_internal(tile, dst_fb + origin_offset, fb_width, transparent_index0);
+    end_y64 = (uint64_t)dst_y + (uint64_t)tile->height;
+    stride64 = (uint64_t)fb_stride_pixels;
+    if (end_y64 > (uint64_t)SIZE_MAX / stride64) {
+        return STAGE0_RLE_ERR_OUT_OF_BOUNDS;
+    }
+    origin_off64 = (uint64_t)dst_y * stride64 + (uint64_t)dst_x;
+    if (origin_off64 > (uint64_t)SIZE_MAX) {
+        return STAGE0_RLE_ERR_OUT_OF_BOUNDS;
+    }
+    origin_offset = (size_t)origin_off64;
+
+    return rle_decode_internal(tile, dst_fb + origin_offset, fb_stride_pixels, transparent_index0);
 }

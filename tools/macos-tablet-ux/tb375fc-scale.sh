@@ -171,7 +171,8 @@ detect_current_mode() {
     PREV_MODE_SPEC="$(printf '%s\n' "$current_cmd" | sed -E 's/^displayplacer[[:space:]]+"([^"]+)".*/\1/')"
     disp_id="$(printf '%s\n' "$PREV_MODE_SPEC" | grep -oE 'id:[^[:space:]]+' | head -n 1 || printf 'id:unknown')"
     cur_res="$(printf '%s\n' "$PREV_MODE_SPEC" | grep -oE 'res:[0-9]+x[0-9]+' | head -n 1 | cut -d: -f2 || printf '%s' "$NATIVE_RES")"
-    cur_hz="$(printf '%s\n' "$PREV_MODE_SPEC" | grep -oE 'hz:[0-9]+' | head -n 1 | cut -d: -f2 || printf '120')"
+    # Only record hz if the original displayplacer spec explicitly specifies hz:
+    cur_hz="$(printf '%s\n' "$PREV_MODE_SPEC" | grep -oE '(^|[[:space:]])hz:[0-9]+' | head -n 1 | sed -E 's/^[[:space:]]*hz://' || true)"
     cur_scaling="$(printf '%s\n' "$PREV_MODE_SPEC" | grep -oE 'scaling:(on|off)' | head -n 1 | cut -d: -f2 || printf 'on')"
 
     PREV_LABEL="captured(${disp_id})"
@@ -268,12 +269,18 @@ do_switch() {
     log_info "切换前原模式: ${PREV_LABEL} (${PREV_RES} @ ${PREV_HZ}Hz, scaling:${PREV_SCALING})"
     save_env_record "$(prev_file_path)" "$PREV_LABEL" "$PREV_RES" "$PREV_HZ" "$PREV_SCALING" "$PREV_MODE_SPEC"
 
-    # Preserve display id and refresh rate from previous spec (same-Hz safety rule)
-    local disp_id target_spec
+    # Preserve display id; only append hz: if the original spec explicitly included hz:
+    local disp_id target_spec hz_desc
     disp_id="$(printf '%s\n' "$PREV_MODE_SPEC" | grep -oE 'id:[^[:space:]]+' | head -n 1 || printf 'id:TB375FC-INTERNAL')"
-    target_spec="${disp_id} res:${target_res} hz:${PREV_HZ} scaling:${target_scaling}"
+    if [[ -n "$PREV_HZ" ]] && printf '%s\n' "$PREV_MODE_SPEC" | grep -qE '(^|[[:space:]])hz:[0-9]+'; then
+        target_spec="${disp_id} res:${target_res} hz:${PREV_HZ} scaling:${target_scaling}"
+        hz_desc="@ ${PREV_HZ}Hz"
+    else
+        target_spec="${disp_id} res:${target_res} scaling:${target_scaling}"
+        hz_desc="(default Hz)"
+    fi
 
-    log_info "目标档位: ${preset}（${target_desc}） -> ${target_res} @ ${PREV_HZ}Hz (HiDPI scaling:${target_scaling})"
+    log_info "目标档位: ${preset}（${target_desc}） -> ${target_res} ${hz_desc} (HiDPI scaling:${target_scaling})"
 
     trap 'handle_signal SIGINT' INT
     trap 'handle_signal SIGTERM' TERM
@@ -283,7 +290,7 @@ do_switch() {
     apply_mode_spec "$preset" "$target_res" "$PREV_HZ" "$target_scaling" "$target_spec" "切换到 ${preset} (${target_desc})"
 
     log_info "请在 ${TIMEOUT} 秒内输入 y 或 yes 并回车以确认保留新缩放；否则将自动回退原模式。"
-    printf '确认保留 %s (%s @ %sHz)？[y/N] (%ds 后自动回退): ' "$preset" "$target_res" "$PREV_HZ" "$TIMEOUT"
+    printf '确认保留 %s (%s %s)？[y/N] (%ds 后自动回退): ' "$preset" "$target_res" "$hz_desc" "$TIMEOUT"
 
     local answer=""
     if read -r -t "$TIMEOUT" answer; then
@@ -292,7 +299,7 @@ do_switch() {
         if [[ "$normalized" == "y" || "$normalized" == "yes" || "$normalized" == "keep" ]]; then
             ROLLBACK_NEEDED=0
             trap - INT TERM HUP
-            log_info "已确认保留档位 ${preset} (${target_res} @ ${PREV_HZ}Hz)。如需还原可执行: $SCRIPT_NAME restore"
+            log_info "已确认保留档位 ${preset} (${target_res} ${hz_desc})。如需还原可执行: $SCRIPT_NAME restore"
             return 0
         else
             perform_rollback "用户取消或输入非确认值 ('${answer}')"

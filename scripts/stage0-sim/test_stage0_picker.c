@@ -131,7 +131,7 @@ static bool test_cold_boot_5s_timeout_boots_android(void) {
     ASSERT_TRUE(stage0_picker_init(&p, &cfg, &cb));
     ASSERT_EQ_U32(stage0_picker_get_state(&p), STAGE0_STATE_MENU);
     ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_EQ_U32(h.pet_count, 1u);
     ASSERT_EQ_U32(h.redraw_count, 1u);
 
@@ -189,24 +189,24 @@ static bool test_volume_keys_navigation_and_wraparound(void) {
     stage0_picker_default_config(&cfg);
 
     ASSERT_TRUE(stage0_picker_init(&p, &cfg, &cb));
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
 
     /* Down: Android -> macOS -> Bootloader -> wrap to Android */
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
 
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_BOOTLOADER);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_BOOTLOADER);
 
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
 
     /* Up from index 0 wraps to last item (Bootloader), then back to macOS */
     press_and_release_key(&p, STAGE0_KEY_VOL_UP, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_BOOTLOADER);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_BOOTLOADER);
 
     press_and_release_key(&p, STAGE0_KEY_VOL_UP, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
     ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_NONE);
     return true;
 }
@@ -258,7 +258,7 @@ static bool test_key_debounce_ignores_short_glitch(void) {
     (void)stage0_picker_set_key_state(&p, STAGE0_KEY_NONE);
     advance_ms(&p, 25u, 25u);
 
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_TRUE(p.countdown_active);
 
     /* Another 40ms glitch on Power (< 50ms debounce) must not confirm boot */
@@ -287,7 +287,7 @@ static bool test_long_press_prevents_repeat_trigger(void) {
     /* Hold VOL_DOWN for 3 full seconds: must move only once (Android -> macOS). */
     (void)stage0_picker_set_key_state(&p, STAGE0_KEY_VOL_DOWN);
     advance_ms(&p, 3000u, 25u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
 
     /* Adding POWER while VOL_DOWN is still held must stay latched and not confirm. */
     (void)stage0_picker_set_key_state(&p, STAGE0_KEY_VOL_DOWN | STAGE0_KEY_POWER);
@@ -298,7 +298,7 @@ static bool test_long_press_prevents_repeat_trigger(void) {
     (void)stage0_picker_set_key_state(&p, STAGE0_KEY_NONE);
     advance_ms(&p, 25u, 25u);
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_BOOTLOADER);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_BOOTLOADER);
     return true;
 }
 
@@ -315,7 +315,7 @@ static bool test_power_key_confirms_macos(void) {
 
     ASSERT_TRUE(stage0_picker_init(&p, &cfg, &cb));
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
 
     press_and_release_key(&p, STAGE0_KEY_POWER, 75u);
     ASSERT_EQ_U32(stage0_picker_get_state(&p), STAGE0_STATE_DECIDED);
@@ -335,7 +335,7 @@ static bool test_optional_recovery_and_bootloader_targets(void) {
     cb = make_callbacks(&h);
     stage0_picker_default_config(&cfg);
     cfg.item_count = 4u;
-    cfg.items[3].target = STAGE0_TARGET_RECOVERY;
+    cfg.items[3].target = STAGE0_PICKER_TARGET_RECOVERY;
     cfg.items[3].touch_rect.x = 200;
     cfg.items[3].touch_rect.y = 1120;
     cfg.items[3].touch_rect.width = 1200;
@@ -345,7 +345,7 @@ static bool test_optional_recovery_and_bootloader_targets(void) {
 
     /* VolUp wraps directly to index 3 (Recovery) */
     press_and_release_key(&p, STAGE0_KEY_VOL_UP, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_RECOVERY);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_RECOVERY);
     press_and_release_key(&p, STAGE0_KEY_POWER, 75u);
     ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_BOOT_RECOVERY);
 
@@ -353,7 +353,7 @@ static bool test_optional_recovery_and_bootloader_targets(void) {
     ASSERT_TRUE(stage0_picker_init(&p, &cfg, &cb));
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_BOOTLOADER);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_BOOTLOADER);
     press_and_release_key(&p, STAGE0_KEY_POWER, 75u);
     ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_BOOT_BOOTLOADER);
     return true;
@@ -386,13 +386,13 @@ static bool test_touch_valid_hit_and_out_of_bounds_ignored(void) {
     /* Valid screen coords but outside all item rects (empty background) */
     ASSERT_EQ_U32(stage0_picker_touch_tap(&p, 150, 100), STAGE0_ACTION_NONE);
 
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_TRUE(p.countdown_active);
     ASSERT_EQ_U32(h.redraw_count, redraws_before);
 
     /* Hit macOS rect [200..1400, 640..820]: raw(500, 750) -> adj(400, 700) */
     ASSERT_EQ_U32(stage0_picker_touch_tap(&p, 500, 750), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
     ASSERT_TRUE(!p.countdown_active);
     ASSERT_EQ_U32(h.redraw_count, redraws_before + 1u);
 
@@ -418,12 +418,12 @@ static bool test_touch_unavailable_falls_back_to_physical_keys(void) {
 
     /* Tap right inside macOS rect: ignored because touch is unavailable. */
     ASSERT_EQ_U32(stage0_picker_touch_tap(&p, 400, 700), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_TRUE(p.countdown_active);
 
     /* Physical keys operate normally. */
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
     press_and_release_key(&p, STAGE0_KEY_POWER, 75u);
     ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_BOOT_MACOS);
     return true;
@@ -571,7 +571,7 @@ static bool test_invalid_or_corrupted_config_falls_back_to_android(void) {
 
     harness_reset(&h);
     stage0_picker_default_config(&cfg);
-    cfg.items[0].target = STAGE0_TARGET_RECOVERY;
+    cfg.items[0].target = STAGE0_PICKER_TARGET_RECOVERY;
     ASSERT_TRUE(!stage0_picker_init(&p, &cfg, &cb));
     ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_BOOT_ANDROID);
 
@@ -629,7 +629,7 @@ static bool test_touch_reinit_succeeds_after_warm_reboot_retries(void) {
 
     /* Touch taps while PROBING must be ignored */
     ASSERT_EQ_U32(stage0_picker_touch_tap(&p, 400, 700), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
 
     /* Advance 100ms -> attempt #2 fails, still PROBING */
     advance_ms(&p, 100u, 25u);
@@ -644,7 +644,7 @@ static bool test_touch_reinit_succeeds_after_warm_reboot_retries(void) {
 
     /* Now touch works normally: tap macOS to select, tap again to confirm */
     ASSERT_EQ_U32(stage0_picker_touch_tap(&p, 400, 700), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
     ASSERT_EQ_U32(stage0_picker_touch_tap(&p, 400, 700), STAGE0_ACTION_BOOT_MACOS);
     ASSERT_EQ_U32(p.reason, STAGE0_REASON_USER_TOUCH_CONFIRM);
     return true;
@@ -685,10 +685,10 @@ static bool test_touch_reinit_exhausts_retries_and_falls_back_to_keys(void) {
 
     /* Touch remains permanently ignored, while physical keys select and boot macOS */
     ASSERT_EQ_U32(stage0_picker_touch_tap(&p, 400, 700), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
 
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
     press_and_release_key(&p, STAGE0_KEY_POWER, 75u);
     ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_BOOT_MACOS);
     return true;
@@ -729,7 +729,7 @@ static bool test_touch_reinit_timeout_budget_caps_retry_window(void) {
 
     /* Physical keys still work even during and after fallback */
     press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
     return true;
 }
 
@@ -755,13 +755,13 @@ static bool test_touch_sticky_held_at_boot_is_blocked_until_release(void) {
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, true, 400, 700), STAGE0_ACTION_NONE);
     /* Lifting that sticky contact must NOT trigger selection or boot */
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, false, 400, 700), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_TRUE(p.countdown_active);
 
     /* Subsequent clean press + release on macOS now selects macOS */
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, true, 400, 700), STAGE0_ACTION_NONE);
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, false, 400, 700), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
     ASSERT_TRUE(!p.countdown_active);
 
     /* Also verify explicit prime_touch_state(true) suppresses initial contact */
@@ -798,12 +798,12 @@ static bool test_touch_press_release_confirms_and_hold_no_repeat(void) {
     advance_ms(&p, 500u, 50u);
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, true, 505, 705), STAGE0_ACTION_NONE);
     advance_ms(&p, 500u, 50u);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_TRUE(p.countdown_active);
 
     /* Release inside macOS rect -> selects macOS and cancels countdown */
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, false, 510, 710), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_MACOS);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_MACOS);
     ASSERT_TRUE(!p.countdown_active);
     ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_NONE);
 
@@ -839,19 +839,19 @@ static bool test_touch_drag_off_button_or_oob_release_cancels_tap(void) {
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, true, 500, 700), STAGE0_ACTION_NONE);
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, true, 500, 600), STAGE0_ACTION_NONE);
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, false, 500, 700), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_TRUE(p.countdown_active);
 
     /* Case B: Press on macOS, release on Android -> cancelled */
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, true, 500, 700), STAGE0_ACTION_NONE);
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, false, 500, 480), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_TRUE(p.countdown_active);
 
     /* Case C: Press on macOS, release out-of-bounds -> cancelled */
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, true, 500, 700), STAGE0_ACTION_NONE);
     ASSERT_EQ_U32(stage0_picker_set_touch_state(&p, false, 9999, 9999), STAGE0_ACTION_NONE);
-    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_TARGET_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_ANDROID);
     ASSERT_TRUE(p.countdown_active);
     return true;
 }
@@ -906,7 +906,7 @@ static bool test_rle_tile_decode_and_transparent_blit_checkmark(void) {
     for (i = 0u; i < 16u * 16u; ++i) {
         fb[i] = 0x11223344u;
     }
-    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 16u, 16u, 4u, 4u, true), STAGE0_RLE_OK);
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 16u, 16u, 16u, 4u, 4u, true), STAGE0_RLE_OK);
 
     /* Verify transparent index 0 preserved background while badge/checkmark wrote pixels */
     ASSERT_EQ_U32(fb[4 * 16 + 4], 0x00DA841Fu);          /* tile (0,0) = idx 1 */
@@ -1005,22 +1005,204 @@ static bool test_rle_blit_rejects_oob_coords_and_integer_overflow(void) {
     tile.stream_len = sizeof(good4x4);
 
     /* Right edge overflow: dst_x=5 + w=4 = 9 > 8 */
-    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 5u, 0u, false),
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 8u, 5u, 0u, false),
                   STAGE0_RLE_ERR_OUT_OF_BOUNDS);
     /* Bottom edge overflow: dst_y=5 + h=4 = 9 > 8 */
-    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 0u, 5u, false),
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 8u, 0u, 5u, false),
                   STAGE0_RLE_ERR_OUT_OF_BOUNDS);
     /* 32-bit integer wraparound attempt: UINT32_MAX - 1 + 4 */
-    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, UINT32_MAX - 1u, 0u, false),
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 8u, UINT32_MAX - 1u, 0u, false),
                   STAGE0_RLE_ERR_OUT_OF_BOUNDS);
+    /* Invalid stride (< fb_width) */
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 4u, 0u, 0u, false),
+                  STAGE0_RLE_ERR_INVALID_ARG);
     /* Oversized tile dimension (> STAGE0_RLE_MAX_TILE_DIM) */
     tile.width = STAGE0_RLE_MAX_TILE_DIM + 1u;
-    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 2048u, 2048u, 0u, 0u, false),
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 2048u, 2048u, 2048u, 0u, 0u, false),
                   STAGE0_RLE_ERR_INVALID_ARG);
     /* Zero tile dimension */
     tile.width = 0u;
-    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 0u, 0u, false),
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 8u, 0u, 0u, false),
                   STAGE0_RLE_ERR_INVALID_ARG);
+    return true;
+}
+
+/* 24. tick(0) is a no-op and tick(UINT32_MAX) executes in O(1) without exhausting touch retries. */
+static bool test_tick_zero_and_uint32_max_no_infinite_loop(void) {
+    stage0_picker_config_t cfg;
+    stage0_picker_t p;
+    test_harness_t h;
+    stage0_picker_callbacks_t cb;
+    uint32_t pets_before;
+    uint32_t redraws_before;
+    uint32_t probes_before;
+
+    harness_reset(&h);
+    h.probe_succeed_on_attempt = 0u; /* Always fail */
+    cb = make_callbacks(&h);
+    cb.probe_touch = on_probe_touch;
+
+    stage0_picker_default_config(&cfg);
+    cfg.touch.available = true;
+    cfg.touch.require_reinit = true;
+    cfg.touch.reinit_max_retries = 4u;
+    cfg.touch.reinit_interval_ms = 100u;
+    cfg.touch.reinit_timeout_ms = 0u; /* Bounded only by reinit_max_retries */
+
+    ASSERT_TRUE(stage0_picker_init(&p, &cfg, &cb));
+    /* Cancel auto-boot countdown so menu stays open across UINT32_MAX tick */
+    press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
+
+    pets_before = h.pet_count;
+    redraws_before = h.redraw_count;
+    probes_before = h.probe_calls;
+    ASSERT_EQ_U32(stage0_picker_tick(&p, 0u), STAGE0_ACTION_NONE);
+    ASSERT_EQ_U32(h.pet_count, pets_before);
+    ASSERT_EQ_U32(h.redraw_count, redraws_before);
+    ASSERT_EQ_U32(h.probe_calls, probes_before);
+
+    /* Large jump: must pet watchdog once at now_ms and trigger at most one touch probe */
+    ASSERT_EQ_U32(stage0_picker_tick(&p, UINT32_MAX), STAGE0_ACTION_NONE);
+    ASSERT_EQ_U32(stage0_picker_get_state(&p), STAGE0_STATE_MENU);
+    ASSERT_EQ_U32(h.pet_count, pets_before + 1u);
+    ASSERT_EQ_U64(h.last_pet_ms, p.now_ms);
+    ASSERT_EQ_U32(h.probe_calls, probes_before + 1u);
+    ASSERT_EQ_U32(stage0_picker_get_touch_init_state(&p), STAGE0_TOUCH_INIT_PROBING);
+    ASSERT_EQ_U64(p.touch_reinit_next_probe_ms, p.now_ms + 100u);
+    return true;
+}
+
+/* 25. report_load_failure() edge cases: double-call, BOOT_ANDROID, and held-key latch reset. */
+static bool test_load_failure_edge_cases_and_debounce_reset(void) {
+    stage0_picker_config_t cfg;
+    stage0_picker_t p;
+    test_harness_t h;
+    stage0_picker_callbacks_t cb;
+    uint32_t redraws_after_first;
+
+    /* Case A: report_load_failure() on BOOT_ANDROID is ignored */
+    harness_reset(&h);
+    cb = make_callbacks(&h);
+    stage0_picker_default_config(&cfg);
+    ASSERT_TRUE(stage0_picker_init(&p, &cfg, &cb));
+    press_and_release_key(&p, STAGE0_KEY_POWER, 75u);
+    ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_BOOT_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_report_load_failure(&p, -99), STAGE0_ACTION_BOOT_ANDROID);
+    ASSERT_EQ_U32(stage0_picker_get_state(&p), STAGE0_STATE_DECIDED);
+
+    /* Case B: Double report_load_failure() and held POWER key across failback entry */
+    harness_reset(&h);
+    cb = make_callbacks(&h);
+    stage0_picker_default_config(&cfg);
+    cfg.failback_timeout_ms = 3000u;
+    ASSERT_TRUE(stage0_picker_init(&p, &cfg, &cb));
+    press_and_release_key(&p, STAGE0_KEY_VOL_DOWN, 75u);
+
+    /* Press and hold POWER to confirm macOS, without releasing yet */
+    (void)stage0_picker_set_key_state(&p, STAGE0_KEY_POWER);
+    advance_ms(&p, 75u, 25u);
+    ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_BOOT_MACOS);
+
+    /* Enter failback while POWER is still held */
+    ASSERT_EQ_U32(stage0_picker_report_load_failure(&p, -11), STAGE0_ACTION_NONE);
+    ASSERT_EQ_U32(stage0_picker_get_state(&p), STAGE0_STATE_FAILBACK_WAIT);
+    ASSERT_TRUE(p.key_latched);
+    ASSERT_EQ_U32(p.candidate_key_mask, STAGE0_KEY_NONE);
+    ASSERT_EQ_U32(p.candidate_stable_ms, 0u);
+    redraws_after_first = h.redraw_count;
+
+    /* Advance 500ms while POWER remains held -> must NOT prematurely confirm failback */
+    advance_ms(&p, 500u, 50u);
+    ASSERT_EQ_U32(stage0_picker_get_state(&p), STAGE0_STATE_FAILBACK_WAIT);
+    ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_NONE);
+
+    /* Second report_load_failure() while already in FAILBACK_WAIT is ignored */
+    ASSERT_EQ_U32(stage0_picker_report_load_failure(&p, -22), STAGE0_ACTION_NONE);
+    ASSERT_EQ_U32(p.last_error_code, -11);
+    ASSERT_EQ_U32(p.failback_remaining_ms, 2500u);
+    ASSERT_EQ_U32(h.redraw_count, redraws_after_first);
+    return true;
+}
+
+/* 26. STAGE0_PICKER_TARGET_FASTBOOT aligns with stage0.h value 2u and dispatches cleanly. */
+static bool test_fastboot_target_alignment_and_confirm(void) {
+    stage0_picker_config_t cfg;
+    stage0_picker_t p;
+    test_harness_t h;
+    stage0_picker_callbacks_t cb;
+
+    ASSERT_EQ_U32((uint32_t)STAGE0_PICKER_TARGET_ANDROID, 0u);
+    ASSERT_EQ_U32((uint32_t)STAGE0_PICKER_TARGET_MACOS, 1u);
+    ASSERT_EQ_U32((uint32_t)STAGE0_PICKER_TARGET_FASTBOOT, 2u);
+
+    harness_reset(&h);
+    cb = make_callbacks(&h);
+    stage0_picker_default_config(&cfg);
+    cfg.items[2].target = STAGE0_PICKER_TARGET_FASTBOOT;
+
+    ASSERT_TRUE(stage0_picker_init(&p, &cfg, &cb));
+    press_and_release_key(&p, STAGE0_KEY_VOL_UP, 75u);
+    ASSERT_EQ_U32(stage0_picker_get_selected_target(&p), STAGE0_PICKER_TARGET_FASTBOOT);
+    press_and_release_key(&p, STAGE0_KEY_POWER, 75u);
+    ASSERT_EQ_U32(stage0_picker_get_action(&p), STAGE0_ACTION_BOOT_FASTBOOT);
+    return true;
+}
+
+/* 27. RLE blit supports fb_stride > fb_width and corrupt streams never dirty dst buffer. */
+static bool test_rle_blit_padded_stride_and_corrupt_stream_no_dirty_write(void) {
+    static const uint32_t palette[3] = {0x00000000u, 0x00AA5500u, 0x00FFFFFFu};
+    /* Valid 2x2 tile: [1, 2; 0, 1] -> LIT(4: 1, 2, 0, 1) */
+    static const uint8_t valid_2x2[] = {0x03u, 1u, 2u, 0u, 1u};
+    /* Corrupt 4x4 tile: first run is valid (4 pixels of idx 1), second run has bad palette idx 9 */
+    static const uint8_t corrupt_bad_pal[] = {0x83u, 1u, 0x8Bu, 9u};
+    /* Corrupt 4x4 tile: first run is valid (4 pixels of idx 1), then stream truncates */
+    static const uint8_t corrupt_trunc[] = {0x83u, 1u};
+    uint32_t fb[8 * 12]; /* fb_width=8, fb_height=8, fb_stride=12 (4 padding pixels per row) */
+    stage0_rle_tile_t tile;
+    size_t i;
+
+    for (i = 0u; i < 8u * 12u; ++i) {
+        fb[i] = 0x55667788u;
+    }
+
+    tile.width = 2u;
+    tile.height = 2u;
+    tile.palette_count = 3u;
+    tile.palette = palette;
+    tile.stream = valid_2x2;
+    tile.stream_len = sizeof(valid_2x2);
+
+    /* Blit at (6, 2) with fb_width=8, fb_height=8, fb_stride=12 */
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 12u, 6u, 2u, true), STAGE0_RLE_OK);
+    ASSERT_EQ_U32(fb[2 * 12 + 6], 0x00AA5500u);
+    ASSERT_EQ_U32(fb[2 * 12 + 7], 0x00FFFFFFu);
+    ASSERT_EQ_U32(fb[2 * 12 + 8], 0x55667788u); /* stride padding untouched */
+    ASSERT_EQ_U32(fb[3 * 12 + 6], 0x55667788u); /* idx 0 transparent preserved */
+    ASSERT_EQ_U32(fb[3 * 12 + 7], 0x00AA5500u);
+    ASSERT_EQ_U32(fb[3 * 12 + 8], 0x55667788u); /* stride padding untouched */
+
+    /* Reset fb and verify corrupt streams leave every single pixel untouched */
+    for (i = 0u; i < 8u * 12u; ++i) {
+        fb[i] = 0xDEADBEEFu;
+    }
+
+    tile.width = 4u;
+    tile.height = 4u;
+    tile.stream = corrupt_bad_pal;
+    tile.stream_len = sizeof(corrupt_bad_pal);
+    ASSERT_EQ_U32(stage0_rle_blit_tile(&tile, fb, 8u, 8u, 12u, 0u, 0u, false),
+                  STAGE0_RLE_ERR_BAD_PALETTE);
+    for (i = 0u; i < 8u * 12u; ++i) {
+        ASSERT_EQ_U32(fb[i], 0xDEADBEEFu);
+    }
+
+    tile.stream = corrupt_trunc;
+    tile.stream_len = sizeof(corrupt_trunc);
+    ASSERT_EQ_U32(stage0_rle_decode_tile(&tile, fb, 8u * 12u, 12u),
+                  STAGE0_RLE_ERR_TRUNCATED);
+    for (i = 0u; i < 8u * 12u; ++i) {
+        ASSERT_EQ_U32(fb[i], 0xDEADBEEFu);
+    }
     return true;
 }
 
@@ -1053,7 +1235,11 @@ int main(void) {
         {"touch_drag_off_button_or_oob_release_cancels_tap", test_touch_drag_off_button_or_oob_release_cancels_tap},
         {"rle_tile_decode_and_transparent_blit_checkmark", test_rle_tile_decode_and_transparent_blit_checkmark},
         {"rle_tile_rejects_malicious_truncated_and_overflow_streams", test_rle_tile_rejects_malicious_truncated_and_overflow_streams},
-        {"rle_blit_rejects_oob_coords_and_integer_overflow", test_rle_blit_rejects_oob_coords_and_integer_overflow}
+        {"rle_blit_rejects_oob_coords_and_integer_overflow", test_rle_blit_rejects_oob_coords_and_integer_overflow},
+        {"tick_zero_and_uint32_max_no_infinite_loop", test_tick_zero_and_uint32_max_no_infinite_loop},
+        {"load_failure_edge_cases_and_debounce_reset", test_load_failure_edge_cases_and_debounce_reset},
+        {"fastboot_target_alignment_and_confirm", test_fastboot_target_alignment_and_confirm},
+        {"rle_blit_padded_stride_and_corrupt_stream_no_dirty_write", test_rle_blit_padded_stride_and_corrupt_stream_no_dirty_write}
     };
 
     size_t i;

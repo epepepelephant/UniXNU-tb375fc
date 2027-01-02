@@ -694,6 +694,11 @@ function createGestureEngine(uiCallbacks) {
     resetSessionToIdle();
   };
 
+  engine.cleanup = function () {
+    clearTouchTimers();
+    invalidateTimer('tapTimer');
+  };
+
   return engine;
 }
 
@@ -702,97 +707,124 @@ function createGestureEngine(uiCallbacks) {
 // ---------------------------------------------------------------------------
 
 let gAppController = null;
+let gObjCClassesRegistered = false;
+
+function isObjCClassRegistered(className) {
+  try {
+    const cls = $.NSClassFromString(className);
+    return Boolean(cls && (typeof cls.isNil !== 'function' || !cls.isNil()));
+  } catch (e) {
+    return false;
+  }
+}
 
 function registerObjCClasses() {
-  ObjC.registerSubclass({
-    name: 'TB375FCGestureTouchView',
-    superclass: 'NSView',
-    methods: {
-      'acceptsFirstMouse:': {
-        types: ['bool', ['id']],
-        implementation: function () {
-          return true;
-        },
-      },
-      'mouseDown:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (!gAppController) return;
-          const loc = $.NSEvent.mouseLocation;
-          const screenH = gAppController.currentScreenHeight();
-          gAppController.engine.handleMouseDown(loc.x, loc.y, screenH, gAppController.timerTarget);
-        },
-      },
-      'mouseDragged:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (!gAppController) return;
-          const loc = $.NSEvent.mouseLocation;
-          gAppController.engine.handleMouseDragged(loc.x, loc.y, gAppController.timerTarget);
-        },
-      },
-      'mouseUp:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (!gAppController) return;
-          const loc = $.NSEvent.mouseLocation;
-          gAppController.engine.handleMouseUp(loc.x, loc.y, gAppController.timerTarget);
-        },
-      },
-    },
-  });
+  if (gObjCClassesRegistered) {
+    return;
+  }
 
-  ObjC.registerSubclass({
-    name: 'TB375FCGestureTimerTarget',
-    superclass: 'NSObject',
-    methods: {
-      'onPauseTimer:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (gAppController) gAppController.engine.handlePauseTimerFired();
+  if (!isObjCClassRegistered('TB375FCGestureTouchView')) {
+    ObjC.registerSubclass({
+      name: 'TB375FCGestureTouchView',
+      superclass: 'NSView',
+      methods: {
+        'acceptsFirstMouse:': {
+          types: ['bool', ['id']],
+          implementation: function () {
+            return true;
+          },
+        },
+        'hitTest:': {
+          types: ['id', ['NSPoint']],
+          implementation: function () {
+            // Return self so pillView is completely mouse-transparent
+            return this;
+          },
+        },
+        'mouseDown:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (!gAppController) return;
+            const loc = $.NSEvent.mouseLocation;
+            const screenH = gAppController.currentScreenHeight();
+            gAppController.engine.handleMouseDown(loc.x, loc.y, screenH, gAppController.timerTarget);
+          },
+        },
+        'mouseDragged:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (!gAppController) return;
+            const loc = $.NSEvent.mouseLocation;
+            gAppController.engine.handleMouseDragged(loc.x, loc.y, gAppController.timerTarget);
+          },
+        },
+        'mouseUp:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (!gAppController) return;
+            const loc = $.NSEvent.mouseLocation;
+            gAppController.engine.handleMouseUp(loc.x, loc.y, gAppController.timerTarget);
+          },
         },
       },
-      'onLongPressTimer:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (gAppController) gAppController.engine.handleLongPressTimerFired();
+    });
+  }
+
+  if (!isObjCClassRegistered('TB375FCGestureTimerTarget')) {
+    ObjC.registerSubclass({
+      name: 'TB375FCGestureTimerTarget',
+      superclass: 'NSObject',
+      methods: {
+        'onPauseTimer:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (gAppController) gAppController.engine.handlePauseTimerFired();
+          },
+        },
+        'onLongPressTimer:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (gAppController) gAppController.engine.handleLongPressTimerFired();
+          },
+        },
+        'onTapTimer:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (gAppController) gAppController.engine.handleTapTimerFired();
+          },
+        },
+        'onPillFadeTimer:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (gAppController) gAppController.fadePillOut();
+          },
+        },
+        'onScreenParametersChanged:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (gAppController) gAppController.repositionPanel();
+          },
+        },
+        'onSystemWillSleep:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (gAppController) gAppController.engine.isSleeping = true;
+          },
+        },
+        'onSystemDidWake:': {
+          types: ['void', ['id']],
+          implementation: function () {
+            if (gAppController) {
+              gAppController.engine.isSleeping = false;
+              gAppController.repositionPanel();
+            }
+          },
         },
       },
-      'onTapTimer:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (gAppController) gAppController.engine.handleTapTimerFired();
-        },
-      },
-      'onPillFadeTimer:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (gAppController) gAppController.fadePillOut();
-        },
-      },
-      'onScreenParametersChanged:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (gAppController) gAppController.repositionPanel();
-        },
-      },
-      'onSystemWillSleep:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (gAppController) gAppController.engine.isSleeping = true;
-        },
-      },
-      'onSystemDidWake:': {
-        types: ['void', ['id']],
-        implementation: function () {
-          if (gAppController) {
-            gAppController.engine.isSleeping = false;
-            gAppController.repositionPanel();
-          }
-        },
-      },
-    },
-  });
+    });
+  }
+
+  gObjCClassesRegistered = true;
 }
 
 function getTargetScreenFrame() {
@@ -870,11 +902,14 @@ function buildDaemonController() {
   pillView.blendingMode = $.NSVisualEffectBlendingModeBehindWindow;
   pillView.state = $.NSVisualEffectStateActive;
   pillView.wantsLayer = true;
-  pillView.layer.cornerRadius = CONSTANTS.PILL_HEIGHT / 2;
-  pillView.layer.masksToBounds = true;
   pillView.alphaValue = 0.72;
 
   contentView.addSubview(pillView);
+  const pillLayer = pillView.layer;
+  if (pillLayer && (typeof pillLayer.isNil !== 'function' || !pillLayer.isNil())) {
+    pillLayer.cornerRadius = CONSTANTS.PILL_HEIGHT / 2;
+    pillLayer.masksToBounds = true;
+  }
   panel.contentView = contentView;
   panel.orderFrontRegardless;
 
@@ -968,7 +1003,36 @@ function buildDaemonController() {
   );
 
   schedulePillFade();
+
+  controller.cleanup = function () {
+    if (fadeTimer) {
+      fadeTimer.invalidate;
+      fadeTimer = null;
+    }
+    if (controller.engine && typeof controller.engine.cleanup === 'function') {
+      controller.engine.cleanup();
+    }
+    try {
+      nc.removeObserver(timerTarget);
+    } catch (e) {}
+    try {
+      wsnc.removeObserver(timerTarget);
+    } catch (e) {}
+    try {
+      panel.orderOut(null);
+    } catch (e) {}
+  };
+
   return controller;
+}
+
+function quit() {
+  if (gAppController) {
+    try {
+      gAppController.cleanup();
+    } catch (e) {}
+    gAppController = null;
+  }
 }
 
 function run() {
@@ -981,6 +1045,13 @@ function run() {
   }
 
   registerObjCClasses();
+  if (gAppController) {
+    try {
+      gAppController.cleanup();
+    } catch (e) {}
+  }
   gAppController = buildDaemonController();
-  app.run;
+  if (!app.isRunning) {
+    app.run;
+  }
 }
